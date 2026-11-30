@@ -156,6 +156,8 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
           selectColumns.push(`(SELECT ct.registration_number FROM public.contracts ct WHERE ct.worker_id = "root".id ORDER BY ct.admission_date DESC LIMIT 1) AS esocial_matricula`);
         } else if (resolvedTable === 'workers' && cleanCol === 'person_id') {
           selectColumns.push(`"root"."id" AS person_id`);
+        } else if (resolvedTable === 'workers' && cleanCol === 'company_id') {
+          selectColumns.push(`(SELECT ct.company_id FROM public.contracts ct WHERE ct.worker_id = "root".id ORDER BY ct.admission_date DESC LIMIT 1) AS company_id`);
         } else {
           selectColumns.push(`"root"."${cleanCol}"`);
         }
@@ -402,6 +404,13 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       } else if (val.startsWith('ilike.')) {
         op = 'ILIKE';
         val = `%${val.substring(6)}%`;
+      }
+
+      if (resolvedTable === 'workers' && colName === 'company_id') {
+        conditions.push(`EXISTS (SELECT 1 FROM public.contracts ct WHERE ct.worker_id = "root".id AND ct.company_id = $${idx})`);
+        values.push(val);
+        idx++;
+        continue;
       }
 
       let finalCol = colName;
