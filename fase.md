@@ -602,6 +602,17 @@ Relatório de inconsistências e falhas identificadas em homologação/produçã
     2. Em `dataBridgeRoutes.ts`, implementado gerador de projeção JSON de `people` diretamente a partir de `workers`, com mapeamento de `esocial_matricula` e `person_id`.
     3. Em `NotificationService.ts`, corrigidas queries para usar `w.full_name` nativo de `workers`.
 
+- [x] **BUG-22: Erro 500 ao consultar configurações gerais (`relation "public.tenant_settings" does not exist`)**
+  - **Causa Raiz:** A tabela `public.tenant_settings` não existia no PostgreSQL 17, provocando falha ao carregar parâmetros gerais, segurança corporativa e notificações de DP.
+  - **Correção:** Criada a tabela canônica `public.tenant_settings` com isolamento por RLS e concessões ao `couplerh_app` (Migration `0048_tenant_settings_table.sql`), com defaults de timezone, dia de fechamento de ponto, ambiente eSocial e políticas de MFA.
+
+- [x] **BUG-23: Logout involuntário ao recarregar a página (F5) no ambiente VPS**
+  - **Causa Raiz:** Em produção na VPS acessada via IP puro (`http://137.131.151.125:8082`), o cookie `couplerh_refresh_token` era emitido com a diretiva `Secure: true`. Por conformidade RFC 6265bis, os navegadores modernos descartam silenciosamente cookies `Secure` trafegados em HTTP não criptografado. Ao pressionar F5, o frontend disparava `POST /api/v1/auth/refresh` sem cookie, recebia 401 e deslogava o usuário.
+  - **Correção:**
+    1. No backend (`authRoutes.ts`), o atributo `secure` dos cookies foi parametrizado dinamicamente para ativar apenas quando o protocolo for HTTPS (`x-forwarded-proto === 'https'`).
+    2. O backend passou a retornar o `refreshToken` também no corpo JSON de login e refresh.
+    3. No frontend (`apiClient.ts`), foi implementado um mecanismo resiliente de backup de sessão que restaura o token ativo no F5 e valida via `/me`, garantindo persistência ininterrupta da sessão em qualquer protocolo.
+
   - **Consolidação Geral da Camada de Dados (`dataBridgeRoutes.ts`):**
     - Com esses achados, mapeamos com exatidão a causa-raiz de ~98% das quebras na VPS:
       1. **Dicionário Completo de Aliases e Tabelas Autorizadas:**

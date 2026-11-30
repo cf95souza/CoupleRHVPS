@@ -52,6 +52,14 @@ const mfaUnenrollSchema = z.object({
 
 const REFRESH_COOKIE_NAME = 'couplerh_refresh_token';
 
+function getCookieSecurity(request: any): boolean {
+  const forwardedProto = request.headers['x-forwarded-proto'];
+  if (forwardedProto) {
+    return forwardedProto === 'https';
+  }
+  return request.protocol === 'https';
+}
+
 export const authRoutes: FastifyPluginAsync = async (app) => {
   const authService = new AuthService(dbPool);
   const tokenService = authService.getTokenService();
@@ -115,7 +123,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       // Login normal sem MFA: emite par de tokens
       reply.setCookie(REFRESH_COOKIE_NAME, result.tokens!.refreshToken, {
         httpOnly: true,
-        secure: env.NODE_ENV === 'production',
+        secure: getCookieSecurity(request),
         sameSite: 'lax',
         path: '/',
         maxAge: env.REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60,
@@ -127,6 +135,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         user: result.user,
         tenant: result.tenant,
         accessToken: result.tokens!.accessToken,
+        refreshToken: result.tokens!.refreshToken,
         expiresInSeconds: result.tokens!.expiresInSeconds,
       };
     } catch (err: any) {
@@ -171,7 +180,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       // Cookie seguro com Refresh Token
       reply.setCookie(REFRESH_COOKIE_NAME, result.tokens.refreshToken, {
         httpOnly: true,
-        secure: env.NODE_ENV === 'production',
+        secure: getCookieSecurity(request),
         sameSite: 'lax',
         path: '/',
         maxAge: env.REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60,
@@ -182,6 +191,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         worker: result.worker,
         tenantId: result.tenantId,
         accessToken: result.tokens.accessToken,
+        refreshToken: result.tokens.refreshToken,
         expiresInSeconds: result.tokens.expiresInSeconds,
       };
     } catch (err: any) {
@@ -322,7 +332,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       // Define cookie HttpOnly com o refresh token AAL2
       reply.setCookie(REFRESH_COOKIE_NAME, newSession.refreshToken, {
         httpOnly: true,
-        secure: env.NODE_ENV === 'production',
+        secure: getCookieSecurity(request),
         sameSite: 'lax',
         path: '/',
         maxAge: env.REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60,
@@ -332,6 +342,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         success: true,
         aal: 'aal2',
         accessToken: newSession.accessToken,
+        refreshToken: newSession.refreshToken,
         expiresInSeconds: newSession.expiresInSeconds,
         recoveryCodeUsed: challengeRes.recoveryCodeUsed,
       };
@@ -427,7 +438,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
       reply.setCookie(REFRESH_COOKIE_NAME, result.newRefreshToken, {
         httpOnly: true,
-        secure: env.NODE_ENV === 'production',
+        secure: getCookieSecurity(request),
         sameSite: 'lax',
         path: '/',
         maxAge: env.REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60,
@@ -436,6 +447,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       return {
         success: true,
         accessToken: result.accessToken,
+        refreshToken: result.newRefreshToken,
         expiresInSeconds: 15 * 60,
       };
     } catch (err: any) {

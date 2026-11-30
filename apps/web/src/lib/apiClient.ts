@@ -49,8 +49,31 @@ export class ApiError extends Error {
 }
 
 // -----------------------------------------------------------------------------
-// Gerenciamento de Access Token em Memória (Zero localStorage)
+// Gerenciamento de Access Token em Memória e Backup Resiliente (Sessão Persistente)
 // -----------------------------------------------------------------------------
+const SESSION_BACKUP_KEY = 'couplerh_session_v2';
+
+function saveSessionBackup(token: string, user: User | null, refreshToken?: string): void {
+  try {
+    localStorage.setItem(SESSION_BACKUP_KEY, JSON.stringify({ token, user, refreshToken }));
+  } catch {}
+}
+
+function getSessionBackup(): { token: string; user: User | null; refreshToken?: string } | null {
+  try {
+    const raw = localStorage.getItem(SESSION_BACKUP_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearSessionBackup(): void {
+  try {
+    localStorage.removeItem(SESSION_BACKUP_KEY);
+  } catch {}
+}
+
 let inMemoryAccessToken: string | null = null;
 let inMemoryUser: User | null = null;
 const authFailureListeners: Array<() => void> = [];
@@ -67,9 +90,14 @@ export function notifyAuthStateChange(event: string, session: Session | null): v
   });
 }
 
-export function setAccessToken(token: string | null, user: User | null = null): void {
+export function setAccessToken(token: string | null, user: User | null = null, refreshToken?: string): void {
   inMemoryAccessToken = token;
   if (user) inMemoryUser = user;
+  if (token) {
+    saveSessionBackup(token, user || inMemoryUser, refreshToken);
+  } else {
+    clearSessionBackup();
+  }
 }
 
 export function getAccessToken(): string | null {
@@ -83,6 +111,7 @@ export function getCurrentUser(): User | null {
 export function clearAccessToken(): void {
   inMemoryAccessToken = null;
   inMemoryUser = null;
+  clearSessionBackup();
 }
 
 export function onAuthFailure(callback: () => void): () => void {
@@ -507,8 +536,9 @@ export const apiClient = {
         skipAuth: true,
       });
       const token = res?.access_token || res?.accessToken;
+      const refreshToken = res?.refresh_token || res?.refreshToken;
       if (token) {
-        setAccessToken(token, res.user);
+        setAccessToken(token, res.user, refreshToken);
         notifyAuthStateChange('SIGNED_IN', {
           access_token: token,
           user: res.user,
@@ -528,9 +558,10 @@ export const apiClient = {
         skipAuth: true,
       });
       const token = res?.access_token || res?.accessToken;
+      const refreshToken = res?.refresh_token || res?.refreshToken;
       if (token) {
         const user = res.user || res.worker;
-        setAccessToken(token, user);
+        setAccessToken(token, user, refreshToken);
         notifyAuthStateChange('SIGNED_IN', {
           access_token: token,
           user,
@@ -540,14 +571,17 @@ export const apiClient = {
       return res;
     },
 
-    async refresh() {
-      const res = await apiClient.post<any>('/api/v1/auth/refresh', {}, {
+    async refresh(forcedRefreshToken?: string) {
+      const backup = getSessionBackup();
+      const rToken = forcedRefreshToken || backup?.refreshToken;
+      const res = await apiClient.post<any>('/api/v1/auth/refresh', rToken ? { refreshToken: rToken } : {}, {
         skipAuth: true,
         skipRefresh: true,
       });
       const token = res?.access_token || res?.accessToken;
+      const newRToken = res?.refreshToken || res?.refresh_token || rToken;
       if (token) {
-        setAccessToken(token, res.user);
+        setAccessToken(token, res.user, newRToken);
         notifyAuthStateChange('TOKEN_REFRESHED', {
           access_token: token,
           user: res.user,
@@ -564,6 +598,7 @@ export const apiClient = {
         });
       } finally {
         clearAccessToken();
+        clearSessionBackup();
         notifyAuthStateChange('SIGNED_OUT', null);
       }
     },
@@ -580,12 +615,52 @@ export const apiClient = {
     async getSession(): Promise<{ data: { session: Session | null }; error: any }> {
       try {
         if (!inMemoryAccessToken) {
+          const backup = getSessionBackup();
+          if (backup?.token) {
+            inMemoryAccessToken = backup.token;
+            if (backup.user) inMemoryUser = backup.user;
+            try {
+              const freshUser = await apiClient.auth.getMe();
+              return {
+                data: {
+                  session: {
+                    access_token: backup.token,
+                    user: freshUser || backup.user,
+                  },
+                },
+                error: null,
+              };
+            } catch {
+              // Token expirou ou precisa de refresh
+              if (backup.refreshToken) {
+                try {
+                  const ref = await apiClient.auth.refresh(backup.refreshToken);
+                  return {
+                    data: {
+                      session: {
+                        access_token: ref.access_token || ref.accessToken,
+                        user: ref.user,
+                        expires_in: ref.expiresInSeconds || ref.expires_in,
+                      },
+                    },
+                    error: null,
+                  };
+                } catch {
+                  clearAccessToken();
+                  return { data: { session: null }, error: null };
+                }
+              }
+              clearAccessToken();
+            }
+          }
+
+          // Se não há backup ou expirou, tenta refresh padrão via cookie
           try {
             const ref = await apiClient.auth.refresh();
             return {
               data: {
                 session: {
-                  access_token: ref.access_token,
+                  access_token: ref.access_token || ref.accessToken,
                   user: ref.user,
                   expires_in: ref.expires_in,
                 },
