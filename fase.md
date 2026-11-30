@@ -591,6 +591,17 @@ Relatório de inconsistências e falhas identificadas em homologação/produçã
        - **Fluxo iOS / Safari:** Exibir passo a passo ilustrado com ícones: *"1. Toque no botão de Compartilhar ⎋ na barra do navegador; 2. Role para baixo e selecione 'Adicionar à Tela de Início ➕'"*.
        - **Controle de Frequência:** Botão *"Lembrar mais tarde"* salvando flag em `localStorage` para não reexibir por 7 dias.
 
+- [x] **BUG-20: Erro 500 em `/api/v1/users/me/companies` e filtros de empresas por `is_active`**
+  - **Causa Raiz:** A tabela `public.companies` utiliza a coluna canônica `status` (`ACTIVE`, `INACTIVE`, `SUSPENDED`) e não possuía a coluna `is_active`.
+  - **Correção:** Em `userAccessRoutes.ts` e `server.ts`, a consulta foi corrigida para mapear `(status = 'ACTIVE') AS is_active, status`. No `dataBridgeRoutes.ts`, implementada compatibilidade transparente onde tanto no SELECT quanto no WHERE filtros por `is_active` são convertidos para `status`.
+
+- [x] **BUG-21: Erro 500 em Holerites e Colaboradores (`relation "public.people" does not exist` e `column esocial_matricula does not exist`)**
+  - **Causa Raiz:** No modelo PostgreSQL 17 do coupleRH, os dados cadastrais residem em `public.workers` e a matrícula reside em `public.contracts.registration_number`. Consultas do frontend solicitando `people(full_name)` ou colunas `esocial_matricula` / `person_id` em `workers` quebravam em runtime.
+  - **Correção:**
+    1. Criada a view de compatibilidade canônica `public.people` sobre `public.workers` (Migration `0047_compat_people_view.sql`).
+    2. Em `dataBridgeRoutes.ts`, implementado gerador de projeção JSON de `people` diretamente a partir de `workers`, com mapeamento de `esocial_matricula` e `person_id`.
+    3. Em `NotificationService.ts`, corrigidas queries para usar `w.full_name` nativo de `workers`.
+
   - **Consolidação Geral da Camada de Dados (`dataBridgeRoutes.ts`):**
     - Com esses achados, mapeamos com exatidão a causa-raiz de ~98% das quebras na VPS:
       1. **Dicionário Completo de Aliases e Tabelas Autorizadas:**

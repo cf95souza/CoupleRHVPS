@@ -124,7 +124,7 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
         // Se for ADMIN/System Admin, retorna todas as empresas do tenant
         if (role === 'ADMIN' || role === 'system_admin' || role === 'tenant_admin') {
           const { rows } = await client.query(
-            `SELECT id, corporate_name, trade_name, cnpj, is_active
+            `SELECT id, corporate_name, trade_name, cnpj, (status = 'ACTIVE') as is_active, status
              FROM public.companies
              WHERE tenant_id = $1::uuid
              ORDER BY corporate_name ASC;`,
@@ -144,7 +144,7 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
         const scopeMode = tuRes.rows[0]?.scope_mode;
         if (scopeMode === 'ALL') {
           const { rows } = await client.query(
-            `SELECT id, corporate_name, trade_name, cnpj, is_active
+            `SELECT id, corporate_name, trade_name, cnpj, (status = 'ACTIVE') as is_active, status
              FROM public.companies
              WHERE tenant_id = $1::uuid
              ORDER BY corporate_name ASC;`,
@@ -155,7 +155,7 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
 
         // Se for RESTRICTED, busca as empresas atribuídas explicitamente
         const { rows } = await client.query(
-          `SELECT c.id, c.corporate_name, c.trade_name, c.cnpj, c.is_active
+          `SELECT c.id, c.corporate_name, c.trade_name, c.cnpj, (c.status = 'ACTIVE') as is_active, c.status
            FROM public.companies c
            JOIN public.tenant_user_scopes s ON s.scope_target_id = c.id
            JOIN public.tenant_users tu ON tu.id = s.tenant_user_id

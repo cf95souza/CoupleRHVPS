@@ -225,11 +225,10 @@ export class NotificationService {
     // 2. Alerta de Férias: Concessivo vencendo em até 60 dias (Art. 137 CLT)
     const { rows: expiringVacations } = await client.query(`
       SELECT vp.id, vp.concessive_end, vp.days_remaining, vp.acquisition_end,
-             p.full_name, c.id as contract_id, c.worker_id
+             w.full_name, c.id as contract_id, c.worker_id
       FROM public.vacation_periods vp
       JOIN public.contracts c ON c.id = vp.contract_id
       JOIN public.workers w ON w.id = c.worker_id
-      JOIN public.people p ON p.id = w.person_id
       WHERE c.tenant_id = $1::uuid
         AND c.status = 'ACTIVE'
         AND vp.days_remaining > 0
@@ -286,11 +285,10 @@ export class NotificationService {
 
     // 3. Alerta de Banco de Horas Excedente (> 40h acumuladas)
     const { rows: highTimeBanks } = await client.query(`
-      SELECT tba.id, tba.current_balance_minutes, p.full_name, c.id as contract_id
+      SELECT tba.id, tba.current_balance_minutes, w.full_name, c.id as contract_id
       FROM public.time_bank_accounts tba
       JOIN public.contracts c ON c.id = tba.contract_id
       JOIN public.workers w ON w.id = c.worker_id
-      JOIN public.people p ON p.id = w.person_id
       WHERE c.tenant_id = $1::uuid
         AND c.status = 'ACTIVE'
         AND tba.current_balance_minutes >= 2400 -- 40 horas

@@ -39,7 +39,7 @@ async function main() {
       }, '0 8 * * *');
       await queueService.scheduleAlertScan(async () => {
         try {
-          const tenantsRes = await dbPool.query('SELECT DISTINCT tenant_id FROM public.companies WHERE is_active = true');
+          const tenantsRes = await dbPool.query("SELECT DISTINCT tenant_id FROM public.companies WHERE status = 'ACTIVE'");
           const notifService = new NotificationService();
           for (const row of tenantsRes.rows) {
             await notifService.runPeriodicAlertScan(dbPool, row.tenant_id).catch(() => undefined);

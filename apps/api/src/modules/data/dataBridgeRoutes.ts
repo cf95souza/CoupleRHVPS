@@ -150,6 +150,12 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
           selectColumns.push(`"root"."payroll_period_id" AS period_id`);
         } else if (resolvedTable === 'payroll_variable_events' && cleanCol === 'amount') {
           selectColumns.push(`"root"."manual_value" AS amount`);
+        } else if (resolvedTable === 'companies' && cleanCol === 'is_active') {
+          selectColumns.push(`("root"."status" = 'ACTIVE') AS is_active`);
+        } else if (resolvedTable === 'workers' && cleanCol === 'esocial_matricula') {
+          selectColumns.push(`(SELECT ct.registration_number FROM public.contracts ct WHERE ct.worker_id = "root".id ORDER BY ct.admission_date DESC LIMIT 1) AS esocial_matricula`);
+        } else if (resolvedTable === 'workers' && cleanCol === 'person_id') {
+          selectColumns.push(`"root"."id" AS person_id`);
         } else {
           selectColumns.push(`"root"."${cleanCol}"`);
         }
@@ -172,11 +178,21 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     }
 
     // 2. Relação com people
-    if (lowerSelect.includes('people')) {
-      selectColumns.push(
-        `(SELECT json_build_object('id', p.id, 'full_name', p.full_name, 'cpf', p.cpf, 'email', p.email, 'phone', p.phone)
-          FROM public.people p WHERE p.id = "root".person_id) AS people`
-      );
+    if (lowerSelect.includes('people') && !lowerSelect.includes('workers(')) {
+      if (resolvedTable === 'workers') {
+        selectColumns.push(
+          `json_build_object('id', "root".id, 'full_name', "root".full_name, 'cpf', "root".cpf, 'email', "root".email, 'phone', "root".phone) AS people`
+        );
+      } else {
+        selectColumns.push(
+          `(SELECT json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf, 'email', w.email, 'phone', w.phone)
+            FROM public.workers w
+            WHERE w.id = CASE
+              WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'worker_id' THEN "root".worker_id
+              ELSE NULL
+            END) AS people`
+        );
+      }
     }
 
     // 3. Relação com workers
@@ -184,10 +200,11 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       selectColumns.push(
         `(SELECT json_build_object(
             'id', w.id,
-            'esocial_matricula', w.esocial_matricula,
-            'person_id', w.person_id,
-            'people', (SELECT json_build_object('id', p.id, 'full_name', p.full_name, 'cpf', p.cpf, 'email', p.email, 'phone', p.phone)
-                       FROM public.people p WHERE p.id = w.person_id)
+            'full_name', w.full_name,
+            'cpf', w.cpf,
+            'person_id', w.id,
+            'esocial_matricula', (SELECT ct.registration_number FROM public.contracts ct WHERE ct.worker_id = w.id ORDER BY ct.admission_date DESC LIMIT 1),
+            'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf, 'email', w.email, 'phone', w.phone)
           )
           FROM public.workers w
           WHERE w.id = CASE
@@ -205,13 +222,16 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
             'company_id', ct.company_id,
             'status', ct.status,
             'base_salary', ct.base_salary,
+            'registration_number', ct.registration_number,
             'positions', (SELECT json_build_object('id', pos.id, 'title', pos.title, 'cbo', pos.cbo)
                           FROM public.positions pos WHERE pos.id = ct.position_id),
             'workers', (SELECT json_build_object(
                           'id', w.id,
-                          'esocial_matricula', w.esocial_matricula,
-                          'people', (SELECT json_build_object('id', p.id, 'full_name', p.full_name)
-                                     FROM public.people p WHERE p.id = w.person_id)
+                          'full_name', w.full_name,
+                          'cpf', w.cpf,
+                          'person_id', w.id,
+                          'esocial_matricula', ct.registration_number,
+                          'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf)
                         )
                         FROM public.workers w WHERE w.id = ct.worker_id)
           )
@@ -389,6 +409,9 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       if (resolvedTable === 'rubrics' && colName === 'is_active') {
         finalCol = 'status';
         finalVal = (finalVal === 'false' || finalVal === '0') ? 'RETIRED' : 'ACTIVE';
+      } else if (resolvedTable === 'companies' && colName === 'is_active') {
+        finalCol = 'status';
+        finalVal = (finalVal === 'false' || finalVal === '0') ? 'INACTIVE' : 'ACTIVE';
       } else if ((resolvedTable === 'payslips' || resolvedTable === 'payroll_variable_events') && colName === 'period_id') {
         finalCol = 'payroll_period_id';
       } else if (resolvedTable === 'payroll_variable_events' && colName === 'amount') {
