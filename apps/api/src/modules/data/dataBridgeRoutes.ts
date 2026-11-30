@@ -8,6 +8,7 @@ const TABLE_ALIASES: Record<string, string> = {
   payroll_rubrics: 'rubrics',
   work_schedules: 'work_shifts',
   vacation_vesting_periods: 'vacation_periods',
+  vacation_requests: 'vacation_schedules',
   audit_logs_view: 'audit_logs',
   timesheets: 'timesheet_closures',
 };
@@ -29,6 +30,7 @@ const ALLOWED_TABLES = new Set([
   'leaves',
   'vacation_periods',
   'vacation_schedules',
+  'vacation_requests',
   'terminations',
   'work_shifts',
   'time_devices',
@@ -175,6 +177,26 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
           selectColumns.push(`COALESCE("root"."worker_id", (SELECT ct.worker_id FROM public.contracts ct WHERE ct.id = "root".contract_id)) AS worker_id`);
         } else if (resolvedTable === 'time_entry_adjustments' && cleanCol === 'worker_id') {
           selectColumns.push(`COALESCE("root"."worker_id", (SELECT ct.worker_id FROM public.contracts ct WHERE ct.id = "root".contract_id)) AS worker_id`);
+        } else if (resolvedTable === 'vacation_periods' && cleanCol === 'start_date') {
+          selectColumns.push(`COALESCE("root"."start_date", "root"."acquisition_start") AS start_date`);
+        } else if (resolvedTable === 'vacation_periods' && cleanCol === 'end_date') {
+          selectColumns.push(`COALESCE("root"."end_date", "root"."acquisition_end") AS end_date`);
+        } else if (resolvedTable === 'vacation_periods' && cleanCol === 'concessive_start_date') {
+          selectColumns.push(`COALESCE("root"."concessive_start_date", "root"."acquisition_end") AS concessive_start_date`);
+        } else if (resolvedTable === 'vacation_periods' && cleanCol === 'concessive_end_date') {
+          selectColumns.push(`COALESCE("root"."concessive_end_date", "root"."concessive_end") AS concessive_end_date`);
+        } else if (resolvedTable === 'vacation_periods' && cleanCol === 'earned_days') {
+          selectColumns.push(`COALESCE("root"."earned_days", "root"."days_accrued") AS earned_days`);
+        } else if (resolvedTable === 'vacation_periods' && cleanCol === 'taken_days') {
+          selectColumns.push(`COALESCE("root"."taken_days", "root"."days_taken") AS taken_days`);
+        } else if (resolvedTable === 'vacation_periods' && cleanCol === 'remaining_days') {
+          selectColumns.push(`COALESCE("root"."remaining_days", "root"."days_remaining") AS remaining_days`);
+        } else if (resolvedTable === 'vacation_schedules' && cleanCol === 'vesting_period_id') {
+          selectColumns.push(`COALESCE("root"."vesting_period_id", "root"."vacation_period_id") AS vesting_period_id`);
+        } else if (resolvedTable === 'vacation_schedules' && cleanCol === 'days_taken') {
+          selectColumns.push(`COALESCE("root"."days_taken", "root"."days_count") AS days_taken`);
+        } else if (resolvedTable === 'vacation_schedules' && cleanCol === 'cash_allowance_days') {
+          selectColumns.push(`COALESCE("root"."cash_allowance_days", "root"."sell_days_count") AS cash_allowance_days`);
         } else {
           selectColumns.push(`"root"."${cleanCol}"`);
         }
@@ -353,6 +375,46 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       );
     }
 
+    // 11. Relação com vacation_vesting_periods / vacation_periods
+    if (lowerSelect.includes('vacation_vesting_periods') || lowerSelect.includes('vacation_periods')) {
+      selectColumns.push(
+        `(SELECT json_build_object(
+            'id', vp.id,
+            'start_date', COALESCE(vp.start_date, vp.acquisition_start),
+            'end_date', COALESCE(vp.end_date, vp.acquisition_end),
+            'concessive_start_date', COALESCE(vp.concessive_start_date, vp.acquisition_end),
+            'concessive_end_date', COALESCE(vp.concessive_end_date, vp.concessive_end),
+            'earned_days', COALESCE(vp.earned_days, vp.days_accrued),
+            'taken_days', COALESCE(vp.taken_days, vp.days_taken),
+            'remaining_days', COALESCE(vp.remaining_days, vp.days_remaining),
+            'contract_id', vp.contract_id,
+            'company_id', vp.company_id,
+            'worker_id', vp.worker_id,
+            'employment_contracts', (
+              SELECT json_build_object(
+                'id', ct.id,
+                'company_id', ct.company_id,
+                'workers', (
+                  SELECT json_build_object(
+                    'id', w.id,
+                    'full_name', w.full_name,
+                    'cpf', w.cpf,
+                    'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf)
+                  )
+                  FROM public.workers w WHERE w.id = ct.worker_id
+                )
+              )
+              FROM public.contracts ct WHERE ct.id = vp.contract_id
+            )
+          )
+          FROM public.vacation_periods vp
+          WHERE vp.id = COALESCE(
+            (to_jsonb("root".*) ->> 'vacation_period_id')::uuid,
+            (to_jsonb("root".*) ->> 'vesting_period_id')::uuid
+          )) AS vacation_vesting_periods`
+      );
+    }
+
     // Extrai e traduz filtros da query
     const conditions: string[] = [];
     const values: any[] = [];
@@ -499,7 +561,13 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       const cleanCol = (orderCol || '').replace(/[^a-zA-Z0-9_]/g, '');
       const cleanDir = orderDir?.toLowerCase() === 'desc' ? 'DESC' : 'ASC';
       if (cleanCol) {
-        orderByClause = `ORDER BY "root"."${cleanCol}" ${cleanDir}`;
+        if (resolvedTable === 'vacation_periods' && cleanCol === 'start_date') {
+          orderByClause = `ORDER BY COALESCE("root"."start_date", "root"."acquisition_start") ${cleanDir}`;
+        } else if (resolvedTable === 'vacation_periods' && cleanCol === 'end_date') {
+          orderByClause = `ORDER BY COALESCE("root"."end_date", "root"."acquisition_end") ${cleanDir}`;
+        } else {
+          orderByClause = `ORDER BY "root"."${cleanCol}" ${cleanDir}`;
+        }
       }
     }
 
@@ -562,6 +630,34 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     if (resolvedTable === 'rubrics' && dataToInsert.is_active !== undefined) {
       if (!dataToInsert.status) dataToInsert.status = dataToInsert.is_active ? 'ACTIVE' : 'RETIRED';
       delete dataToInsert.is_active;
+    }
+    if (resolvedTable === 'vacation_schedules') {
+      if (dataToInsert.vesting_period_id && !dataToInsert.vacation_period_id) {
+        dataToInsert.vacation_period_id = dataToInsert.vesting_period_id;
+      }
+      if (dataToInsert.days_taken !== undefined && dataToInsert.days_count === undefined) {
+        dataToInsert.days_count = dataToInsert.days_taken;
+      }
+      if (dataToInsert.cash_allowance_days !== undefined && dataToInsert.sell_days_count === undefined) {
+        dataToInsert.sell_days_count = dataToInsert.cash_allowance_days;
+      }
+    }
+    if (resolvedTable === 'vacation_periods') {
+      if (dataToInsert.start_date && !dataToInsert.acquisition_start) {
+        dataToInsert.acquisition_start = dataToInsert.start_date;
+      }
+      if (dataToInsert.end_date && !dataToInsert.acquisition_end) {
+        dataToInsert.acquisition_end = dataToInsert.end_date;
+      }
+      if (dataToInsert.concessive_end_date && !dataToInsert.concessive_end) {
+        dataToInsert.concessive_end = dataToInsert.concessive_end_date;
+      }
+      if (dataToInsert.earned_days !== undefined && dataToInsert.days_accrued === undefined) {
+        dataToInsert.days_accrued = dataToInsert.earned_days;
+      }
+      if (dataToInsert.taken_days !== undefined && dataToInsert.days_taken === undefined) {
+        dataToInsert.days_taken = dataToInsert.taken_days;
+      }
     }
     const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
     const placeholders = cols.map((_, i) => `$${i + 1}`);
@@ -666,6 +762,34 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     if (resolvedTable === 'rubrics' && updateData.is_active !== undefined) {
       if (!updateData.status) updateData.status = updateData.is_active ? 'ACTIVE' : 'RETIRED';
       delete updateData.is_active;
+    }
+    if (resolvedTable === 'vacation_schedules') {
+      if (updateData.vesting_period_id && !updateData.vacation_period_id) {
+        updateData.vacation_period_id = updateData.vesting_period_id;
+      }
+      if (updateData.days_taken !== undefined && updateData.days_count === undefined) {
+        updateData.days_count = updateData.days_taken;
+      }
+      if (updateData.cash_allowance_days !== undefined && updateData.sell_days_count === undefined) {
+        updateData.sell_days_count = updateData.cash_allowance_days;
+      }
+    }
+    if (resolvedTable === 'vacation_periods') {
+      if (updateData.start_date && !updateData.acquisition_start) {
+        updateData.acquisition_start = updateData.start_date;
+      }
+      if (updateData.end_date && !updateData.acquisition_end) {
+        updateData.acquisition_end = updateData.end_date;
+      }
+      if (updateData.concessive_end_date && !updateData.concessive_end) {
+        updateData.concessive_end = updateData.concessive_end_date;
+      }
+      if (updateData.earned_days !== undefined && updateData.days_accrued === undefined) {
+        updateData.days_accrued = updateData.earned_days;
+      }
+      if (updateData.taken_days !== undefined && updateData.days_taken === undefined) {
+        updateData.days_taken = updateData.taken_days;
+      }
     }
 
     const setClauses: string[] = [];
