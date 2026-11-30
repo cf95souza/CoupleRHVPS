@@ -84,6 +84,8 @@ const ALLOWED_RPC = new Set([
   'update_tenant_user_access',
   'can_access_contract',
   'has_permission',
+  'update_worker_document_status',
+  'get_worker_personal_documents',
 ]);
 
 /**
@@ -197,6 +199,18 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
           selectColumns.push(`COALESCE("root"."days_taken", "root"."days_count") AS days_taken`);
         } else if (resolvedTable === 'vacation_schedules' && cleanCol === 'cash_allowance_days') {
           selectColumns.push(`COALESCE("root"."cash_allowance_days", "root"."sell_days_count") AS cash_allowance_days`);
+        } else if (resolvedTable === 'employee_documents' && cleanCol === 'document_type') {
+          selectColumns.push(`COALESCE("root"."document_type", "root"."doc_type", "root"."category") AS document_type`);
+        } else if (resolvedTable === 'employee_documents' && cleanCol === 'doc_type') {
+          selectColumns.push(`COALESCE("root"."doc_type", "root"."document_type", "root"."category") AS doc_type`);
+        } else if (resolvedTable === 'employee_documents' && cleanCol === 'requires_employee_signature') {
+          selectColumns.push(`COALESCE("root"."requires_employee_signature", "root"."requires_signature", true) AS requires_employee_signature`);
+        } else if (resolvedTable === 'employee_documents' && cleanCol === 'document_hash') {
+          selectColumns.push(`COALESCE("root"."document_hash", "root"."hash_original") AS document_hash`);
+        } else if (resolvedTable === 'employee_documents' && cleanCol === 'file_url') {
+          selectColumns.push(`COALESCE("root"."file_url", "root"."signed_file_url") AS file_url`);
+        } else if (resolvedTable === 'employee_documents' && cleanCol === 'metadata') {
+          selectColumns.push(`COALESCE("root"."metadata", '{}'::jsonb) AS metadata`);
         } else {
           selectColumns.push(`"root"."${cleanCol}"`);
         }
@@ -659,6 +673,14 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
         dataToInsert.days_taken = dataToInsert.taken_days;
       }
     }
+    if (resolvedTable === 'employee_documents') {
+      if (dataToInsert.document_type && !dataToInsert.category) {
+        dataToInsert.category = dataToInsert.document_type;
+      }
+      if (dataToInsert.requires_employee_signature !== undefined && dataToInsert.requires_signature === undefined) {
+        dataToInsert.requires_signature = dataToInsert.requires_employee_signature;
+      }
+    }
     const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
     const placeholders = cols.map((_, i) => `$${i + 1}`);
     const vals = cols.map((c) => dataToInsert[c]);
@@ -789,6 +811,14 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       }
       if (updateData.taken_days !== undefined && updateData.days_taken === undefined) {
         updateData.days_taken = updateData.taken_days;
+      }
+    }
+    if (resolvedTable === 'employee_documents') {
+      if (updateData.document_type && !updateData.category) {
+        updateData.category = updateData.document_type;
+      }
+      if (updateData.requires_employee_signature !== undefined && updateData.requires_signature === undefined) {
+        updateData.requires_signature = updateData.requires_employee_signature;
       }
     }
 
