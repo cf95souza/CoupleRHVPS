@@ -9,6 +9,7 @@ const TABLE_ALIASES: Record<string, string> = {
   work_schedules: 'work_shifts',
   vacation_vesting_periods: 'vacation_periods',
   audit_logs_view: 'audit_logs',
+  timesheets: 'timesheet_closures',
 };
 
 // Tabelas autorizadas com RLS nativo ativo
@@ -37,6 +38,8 @@ const ALLOWED_TABLES = new Set([
   'time_punch_adjustments',
   'time_bank_accounts',
   'time_bank_transactions',
+  'timesheet_closures',
+  'timesheet_contests',
   'afd_files',
   'inss_parameters',
   'irrf_parameters',
@@ -328,6 +331,25 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
         `(SELECT json_build_object('id', td.id, 'name', td.name, 'model', td.model, 'serial_number', td.serial_number)
           FROM public.time_devices td
           WHERE td.id = (to_jsonb("root".*) ->> 'device_id')::uuid) AS time_devices`
+      );
+    }
+
+    // 10. Relação com timesheets / timesheet_closures
+    if (lowerSelect.includes('timesheets')) {
+      selectColumns.push(
+        `(SELECT json_build_object(
+            'id', tc.id,
+            'period_start', tc.period_start,
+            'period_end', tc.period_end,
+            'status', tc.status,
+            'year', tc.year,
+            'month', tc.month
+          )
+          FROM public.timesheet_closures tc
+          WHERE tc.id = COALESCE(
+            (to_jsonb("root".*) ->> 'timesheet_id')::uuid,
+            "root".id
+          )) AS timesheets`
       );
     }
 
