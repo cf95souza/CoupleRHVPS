@@ -9,7 +9,6 @@ const TABLE_ALIASES: Record<string, string> = {
   work_schedules: 'work_shifts',
   vacation_vesting_periods: 'vacation_periods',
   audit_logs_view: 'audit_logs',
-  afd_files: 'stored_files',
 };
 
 // Tabelas autorizadas com RLS nativo ativo
@@ -38,6 +37,7 @@ const ALLOWED_TABLES = new Set([
   'time_punch_adjustments',
   'time_bank_accounts',
   'time_bank_transactions',
+  'afd_files',
   'inss_parameters',
   'irrf_parameters',
   'general_legal_parameters',
@@ -159,7 +159,19 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
         } else if (resolvedTable === 'workers' && cleanCol === 'person_id') {
           selectColumns.push(`"root"."id" AS person_id`);
         } else if (resolvedTable === 'workers' && cleanCol === 'company_id') {
-          selectColumns.push(`(SELECT ct.company_id FROM public.contracts ct WHERE ct.worker_id = "root".id ORDER BY ct.admission_date DESC LIMIT 1) AS company_id`);
+          selectColumns.push(`COALESCE("root"."company_id", (SELECT ct.company_id FROM public.contracts ct WHERE ct.worker_id = "root".id ORDER BY ct.admission_date DESC LIMIT 1)) AS company_id`);
+        } else if (resolvedTable === 'workers' && cleanCol === 'contract_id') {
+          selectColumns.push(`COALESCE("root"."contract_id", (SELECT ct.id FROM public.contracts ct WHERE ct.worker_id = "root".id ORDER BY ct.admission_date DESC LIMIT 1)) AS contract_id`);
+        } else if (resolvedTable === 'time_punch_daily_summaries' && cleanCol === 'date') {
+          selectColumns.push(`COALESCE("root"."date", "root"."work_date") AS date`);
+        } else if (resolvedTable === 'time_punch_daily_summaries' && cleanCol === 'worker_id') {
+          selectColumns.push(`COALESCE("root"."worker_id", (SELECT ct.worker_id FROM public.contracts ct WHERE ct.id = "root".contract_id)) AS worker_id`);
+        } else if (resolvedTable === 'time_punch_daily_summaries' && cleanCol === 'company_id') {
+          selectColumns.push(`COALESCE("root"."company_id", (SELECT ct.company_id FROM public.contracts ct WHERE ct.id = "root".contract_id)) AS company_id`);
+        } else if (resolvedTable === 'time_bank_accounts' && cleanCol === 'worker_id') {
+          selectColumns.push(`COALESCE("root"."worker_id", (SELECT ct.worker_id FROM public.contracts ct WHERE ct.id = "root".contract_id)) AS worker_id`);
+        } else if (resolvedTable === 'time_entry_adjustments' && cleanCol === 'worker_id') {
+          selectColumns.push(`COALESCE("root"."worker_id", (SELECT ct.worker_id FROM public.contracts ct WHERE ct.id = "root".contract_id)) AS worker_id`);
         } else {
           selectColumns.push(`"root"."${cleanCol}"`);
         }
@@ -177,7 +189,11 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     if (lowerSelect.includes('companies')) {
       selectColumns.push(
         `(SELECT json_build_object('id', c.id, 'corporate_name', c.corporate_name, 'trade_name', c.trade_name, 'cnpj', c.cnpj)
-          FROM public.companies c WHERE c.id = "root".company_id) AS companies`
+          FROM public.companies c
+          WHERE c.id = COALESCE(
+            (to_jsonb("root".*) ->> 'company_id')::uuid,
+            (SELECT ct.company_id FROM public.contracts ct WHERE ct.id = (to_jsonb("root".*) ->> 'contract_id')::uuid)
+          )) AS companies`
       );
     }
 
@@ -191,16 +207,16 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
         selectColumns.push(
           `(SELECT json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf, 'email', w.email, 'phone', w.phone)
             FROM public.workers w
-            WHERE w.id = CASE
-              WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'worker_id' THEN "root".worker_id
-              ELSE NULL
-            END) AS people`
+            WHERE w.id = COALESCE(
+              (to_jsonb("root".*) ->> 'worker_id')::uuid,
+              (SELECT ct.worker_id FROM public.contracts ct WHERE ct.id = (to_jsonb("root".*) ->> 'contract_id')::uuid)
+            )) AS people`
         );
       }
     }
 
     // 3. Relação com workers
-    if (lowerSelect.includes('workers')) {
+    if (lowerSelect.includes('workers') && resolvedTable !== 'workers') {
       selectColumns.push(
         `(SELECT json_build_object(
             'id', w.id,
@@ -211,40 +227,54 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
             'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf, 'email', w.email, 'phone', w.phone)
           )
           FROM public.workers w
-          WHERE w.id = CASE
-            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'worker_id' THEN "root".worker_id
-            ELSE NULL
-          END) AS workers`
+          WHERE w.id = COALESCE(
+            (to_jsonb("root".*) ->> 'worker_id')::uuid,
+            (SELECT ct.worker_id FROM public.contracts ct WHERE ct.id = (to_jsonb("root".*) ->> 'contract_id')::uuid)
+          )) AS workers`
       );
     }
 
     // 4. Relação com employment_contracts / contracts
     if (lowerSelect.includes('employment_contracts') || lowerSelect.includes('contracts')) {
-      selectColumns.push(
-        `(SELECT json_build_object(
-            'id', ct.id,
-            'company_id', ct.company_id,
-            'status', ct.status,
-            'base_salary', ct.base_salary,
-            'registration_number', ct.registration_number,
-            'positions', (SELECT json_build_object('id', pos.id, 'title', pos.title, 'cbo', pos.cbo)
-                          FROM public.positions pos WHERE pos.id = ct.position_id),
-            'workers', (SELECT json_build_object(
-                          'id', w.id,
-                          'full_name', w.full_name,
-                          'cpf', w.cpf,
-                          'person_id', w.id,
-                          'esocial_matricula', ct.registration_number,
-                          'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf)
-                        )
-                        FROM public.workers w WHERE w.id = ct.worker_id)
-          )
-          FROM public.contracts ct
-          WHERE ct.id = CASE
-            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'contract_id' THEN "root".contract_id
-            ELSE NULL
-          END) AS employment_contracts`
-      );
+      if (resolvedTable === 'workers') {
+        selectColumns.push(
+          `(SELECT COALESCE(json_agg(json_build_object(
+              'id', ct.id,
+              'company_id', ct.company_id,
+              'status', ct.status,
+              'overtime_regime', ct.overtime_regime,
+              'positions', (SELECT json_build_object('id', pos.id, 'title', pos.title) FROM public.positions pos WHERE pos.id = ct.position_id),
+              'departments', (SELECT json_build_object('id', dep.id, 'name', dep.name) FROM public.departments dep WHERE dep.id = ct.department_id)
+            )), '[]'::json)
+            FROM public.contracts ct WHERE ct.worker_id = "root".id) AS employment_contracts`
+        );
+      } else {
+        selectColumns.push(
+          `(SELECT json_build_object(
+              'id', ct.id,
+              'company_id', ct.company_id,
+              'status', ct.status,
+              'base_salary', ct.base_salary,
+              'overtime_regime', ct.overtime_regime,
+              'registration_number', ct.registration_number,
+              'positions', (SELECT json_build_object('id', pos.id, 'title', pos.title, 'cbo', pos.cbo)
+                            FROM public.positions pos WHERE pos.id = ct.position_id),
+              'departments', (SELECT json_build_object('id', dep.id, 'name', dep.name)
+                              FROM public.departments dep WHERE dep.id = ct.department_id),
+              'workers', (SELECT json_build_object(
+                            'id', w.id,
+                            'full_name', w.full_name,
+                            'cpf', w.cpf,
+                            'person_id', w.id,
+                            'esocial_matricula', ct.registration_number,
+                            'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf)
+                          )
+                          FROM public.workers w WHERE w.id = ct.worker_id)
+            )
+            FROM public.contracts ct
+            WHERE ct.id = (to_jsonb("root".*) ->> 'contract_id')::uuid) AS employment_contracts`
+        );
+      }
     }
 
     // 5. Relação com payroll_rubrics / rubrics
@@ -252,10 +282,7 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       selectColumns.push(
         `(SELECT json_build_object('id', r.id, 'code', r.code, 'name', r.name, 'type', r.type)
           FROM public.rubrics r
-          WHERE r.id = CASE
-            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'rubric_id' THEN "root".rubric_id
-            ELSE NULL
-          END) AS payroll_rubrics`
+          WHERE r.id = (to_jsonb("root".*) ->> 'rubric_id')::uuid) AS payroll_rubrics`
       );
     }
 
@@ -264,10 +291,10 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       selectColumns.push(
         `(SELECT json_build_object('id', d.id, 'name', d.name, 'code', d.code)
           FROM public.departments d
-          WHERE d.id = CASE
-            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'department_id' THEN "root".department_id
-            ELSE NULL
-          END) AS departments`
+          WHERE d.id = COALESCE(
+            (to_jsonb("root".*) ->> 'department_id')::uuid,
+            (SELECT ct.department_id FROM public.contracts ct WHERE ct.id = (to_jsonb("root".*) ->> 'contract_id')::uuid)
+          )) AS departments`
       );
     }
 
@@ -276,10 +303,10 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       selectColumns.push(
         `(SELECT json_build_object('id', pos.id, 'title', pos.title, 'cbo', pos.cbo)
           FROM public.positions pos
-          WHERE pos.id = CASE
-            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'position_id' THEN "root".position_id
-            ELSE NULL
-          END) AS positions`
+          WHERE pos.id = COALESCE(
+            (to_jsonb("root".*) ->> 'position_id')::uuid,
+            (SELECT ct.position_id FROM public.contracts ct WHERE ct.id = (to_jsonb("root".*) ->> 'contract_id')::uuid)
+          )) AS positions`
       );
     }
 
@@ -288,10 +315,19 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       selectColumns.push(
         `(SELECT json_build_object('id', cc.id, 'name', cc.name, 'code', cc.code)
           FROM public.cost_centers cc
-          WHERE cc.id = CASE
-            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'cost_center_id' THEN "root".cost_center_id
-            ELSE NULL
-          END) AS cost_centers`
+          WHERE cc.id = COALESCE(
+            (to_jsonb("root".*) ->> 'cost_center_id')::uuid,
+            (SELECT ct.cost_center_id FROM public.contracts ct WHERE ct.id = (to_jsonb("root".*) ->> 'contract_id')::uuid)
+          )) AS cost_centers`
+      );
+    }
+
+    // 9. Relação com time_devices
+    if (lowerSelect.includes('time_devices')) {
+      selectColumns.push(
+        `(SELECT json_build_object('id', td.id, 'name', td.name, 'model', td.model, 'serial_number', td.serial_number)
+          FROM public.time_devices td
+          WHERE td.id = (to_jsonb("root".*) ->> 'device_id')::uuid) AS time_devices`
       );
     }
 
