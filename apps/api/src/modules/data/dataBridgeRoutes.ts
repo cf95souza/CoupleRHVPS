@@ -34,6 +34,8 @@ const ALLOWED_TABLES = new Set([
   'time_devices',
   'time_punch_records',
   'time_punch_daily_summaries',
+  'time_entry_adjustments',
+  'time_punch_adjustments',
   'time_bank_accounts',
   'time_bank_transactions',
   'inss_parameters',
