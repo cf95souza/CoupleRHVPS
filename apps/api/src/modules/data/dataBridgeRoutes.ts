@@ -523,6 +523,57 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
+  // 2.1 Upsert Seguro via Data Bridge
+  app.post('/data/:table/upsert', async (request, reply) => {
+    const { table } = request.params as { table: string };
+    const resolvedTable = TABLE_ALIASES[table] || table;
+
+    if (!ALLOWED_TABLES.has(resolvedTable)) {
+      return reply.status(403).send({ success: false, error: 'Acesso negado à tabela.' });
+    }
+
+    if (!request.withContext) {
+      return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+    }
+
+    const rawBody = request.body as Record<string, any>;
+    const body = (rawBody?.data && typeof rawBody.data === 'object') ? rawBody.data : rawBody;
+    const explicitConflict = rawBody?.onConflict || (request.query as any)?.onConflict;
+
+    const dataToInsert: Record<string, any> = { ...body };
+    if (request.user?.tenant_id && dataToInsert.tenant_id === undefined) {
+      dataToInsert.tenant_id = request.user.tenant_id;
+    }
+
+    let conflictCol = explicitConflict || (dataToInsert.id ? 'id' : (resolvedTable === 'terminations' ? 'contract_id' : 'id'));
+    conflictCol = conflictCol.replace(/[^a-zA-Z0-9_]/g, '');
+
+    const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
+    const placeholders = cols.map((_, i) => `$${i + 1}`);
+    const vals = cols.map((c) => dataToInsert[c]);
+
+    const updateCols = cols.filter((c) => c !== conflictCol && c !== 'id' && c !== 'created_at');
+    const updateClauses = updateCols.map((c) => `"${c}" = EXCLUDED."${c}"`).join(', ');
+
+    const sql = `
+      INSERT INTO public."${resolvedTable}" (${cols.map((c) => `"${c}"`).join(', ')})
+      VALUES (${placeholders.join(', ')})
+      ON CONFLICT ("${conflictCol}") DO UPDATE SET ${updateClauses.length > 0 ? updateClauses : `"${conflictCol}" = EXCLUDED."${conflictCol}"`}
+      RETURNING *;
+    `;
+
+    try {
+      const saved = await request.withContext(async (client) => {
+        const { rows } = await client.query(sql, vals);
+        return rows[0];
+      });
+
+      return reply.status(200).send({ success: true, data: saved });
+    } catch (err: any) {
+      return reply.status(400).send({ success: false, error: err.message });
+    }
+  });
+
   // 3. Atualização Segura via Data Bridge
   app.patch('/data/:table', async (request, reply) => {
     const { table } = request.params as { table: string };

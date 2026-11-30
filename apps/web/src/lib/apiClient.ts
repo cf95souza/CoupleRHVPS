@@ -309,6 +309,7 @@ export class QueryBuilder implements PromiseLike<{ data: any; error: any; count?
   private limitCount?: number;
   private mutationData?: any;
   private mutationType?: 'insert' | 'update' | 'upsert' | 'delete';
+  private upsertOptions?: { onConflict?: string };
 
   constructor(table: string) {
     this.table = table;
@@ -414,9 +415,10 @@ export class QueryBuilder implements PromiseLike<{ data: any; error: any; count?
     return this;
   }
 
-  upsert(data: any, _options?: any): this {
+  upsert(data: any, _options?: { onConflict?: string }): this {
     this.mutationType = 'upsert';
     this.mutationData = data;
+    this.upsertOptions = _options;
     return this;
   }
 
@@ -443,8 +445,11 @@ export class QueryBuilder implements PromiseLike<{ data: any; error: any; count?
         });
         result = { data: res, error: null };
       } else if (this.mutationType === 'upsert') {
-        const res = await apiClient.post<any>(`/api/v1/data/${this.table}/upsert`, this.mutationData);
-        result = { data: res, error: null };
+        const payload = this.upsertOptions
+          ? { data: this.mutationData, onConflict: this.upsertOptions.onConflict }
+          : this.mutationData;
+        const res = await apiClient.post<any>(`/api/v1/data/${this.table}/upsert`, payload);
+        result = { data: res?.data ?? res, error: null };
       } else if (this.mutationType === 'delete') {
         const res = await apiClient.delete<any>(`/api/v1/data/${this.table}`);
         result = { data: res, error: null };
