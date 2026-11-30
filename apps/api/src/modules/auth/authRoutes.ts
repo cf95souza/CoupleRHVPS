@@ -444,11 +444,17 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         maxAge: env.REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60,
       });
 
+      let userData: any = null;
+      try {
+        userData = await authService.getMe(result.payload.sub);
+      } catch {}
+
       return {
         success: true,
         accessToken: result.accessToken,
         refreshToken: result.newRefreshToken,
         expiresInSeconds: 15 * 60,
+        user: userData,
       };
     } catch (err: any) {
       reply.clearCookie(REFRESH_COOKIE_NAME, { path: '/' });

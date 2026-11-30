@@ -55,7 +55,14 @@ const SESSION_BACKUP_KEY = 'couplerh_session_v2';
 
 function saveSessionBackup(token: string, user: User | null, refreshToken?: string): void {
   try {
-    localStorage.setItem(SESSION_BACKUP_KEY, JSON.stringify({ token, user, refreshToken }));
+    const existing = getSessionBackup();
+    const finalRefreshToken = refreshToken !== undefined ? refreshToken : existing?.refreshToken;
+    const finalUser = user !== null ? user : (existing?.user || null);
+    localStorage.setItem(SESSION_BACKUP_KEY, JSON.stringify({
+      token,
+      user: finalUser,
+      refreshToken: finalRefreshToken,
+    }));
   } catch {}
 }
 
@@ -219,10 +226,19 @@ async function executeRequest<T>(
     isRefreshing = true;
 
     try {
+      const backup = getSessionBackup();
+      const rToken = backup?.refreshToken;
+
+      // Se não há refresh token local, não dispara requisição avulsa fadada ao 401
+      if (!rToken && !document.cookie.includes('couplerh_refresh_token')) {
+        throw new ApiError('Sessão expirada. Faça login novamente.', 401, null, 'SESSION_EXPIRED');
+      }
+
       const refreshResponse = await fetch(`${env.API_URL}/api/v1/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
+        body: JSON.stringify(rToken ? { refreshToken: rToken } : {}),
       });
 
       if (!refreshResponse.ok) {
@@ -239,8 +255,11 @@ async function executeRequest<T>(
       }
 
       const refreshData = await refreshResponse.json();
-      const newAccessToken = refreshData.access_token;
-      setAccessToken(newAccessToken, refreshData.user);
+      const newAccessToken = refreshData.access_token || refreshData.accessToken;
+      const newRefreshToken = refreshData.refresh_token || refreshData.refreshToken || rToken;
+      const user = refreshData.user || backup?.user || inMemoryUser;
+
+      setAccessToken(newAccessToken, user, newRefreshToken);
 
       // Descarrega a fila com o novo token
       processQueue(null, newAccessToken);
@@ -574,17 +593,21 @@ export const apiClient = {
     async refresh(forcedRefreshToken?: string) {
       const backup = getSessionBackup();
       const rToken = forcedRefreshToken || backup?.refreshToken;
+      if (!rToken && !document.cookie.includes('couplerh_refresh_token')) {
+        throw new ApiError('Nenhum refresh token disponível.', 401);
+      }
       const res = await apiClient.post<any>('/api/v1/auth/refresh', rToken ? { refreshToken: rToken } : {}, {
         skipAuth: true,
         skipRefresh: true,
       });
       const token = res?.access_token || res?.accessToken;
       const newRToken = res?.refreshToken || res?.refresh_token || rToken;
+      const user = res?.user || backup?.user || inMemoryUser;
       if (token) {
-        setAccessToken(token, res.user, newRToken);
+        setAccessToken(token, user, newRToken);
         notifyAuthStateChange('TOKEN_REFRESHED', {
           access_token: token,
-          user: res.user,
+          user,
           expires_in: res.expiresInSeconds || res.expires_in,
         });
       }
@@ -605,9 +628,10 @@ export const apiClient = {
 
     async getMe(): Promise<User> {
       const res = await apiClient.get<any>('/api/v1/auth/me');
-      if (res?.user) {
-        setAccessToken(inMemoryAccessToken, res.user);
-        return res.user;
+      const user = res?.user || res;
+      if (user) {
+        setAccessToken(inMemoryAccessToken, user);
+        return user;
       }
       return res;
     },
@@ -616,6 +640,12 @@ export const apiClient = {
       try {
         if (!inMemoryAccessToken) {
           const backup = getSessionBackup();
+          if (!backup?.token && !backup?.refreshToken) {
+            // Sessão inexistente ou usuário deslogado.
+            // Retorna nulo imediatamente sem fazer requisição de rede fadada ao 401!
+            return { data: { session: null }, error: null };
+          }
+
           if (backup?.token) {
             inMemoryAccessToken = backup.token;
             if (backup.user) inMemoryUser = backup.user;
@@ -630,16 +660,17 @@ export const apiClient = {
                 },
                 error: null,
               };
-            } catch {
-              // Token expirou ou precisa de refresh
-              if (backup.refreshToken) {
+            } catch (err: any) {
+              // Token expirou (401) e temos refresh token -> renova suavemente
+              if (err?.status === 401 && backup.refreshToken) {
                 try {
                   const ref = await apiClient.auth.refresh(backup.refreshToken);
+                  const token = ref.access_token || ref.accessToken;
                   return {
                     data: {
                       session: {
-                        access_token: ref.access_token || ref.accessToken,
-                        user: ref.user,
+                        access_token: token,
+                        user: ref.user || backup.user,
                         expires_in: ref.expiresInSeconds || ref.expires_in,
                       },
                     },
@@ -650,27 +681,50 @@ export const apiClient = {
                   return { data: { session: null }, error: null };
                 }
               }
+
+              // Se o erro NÃO for 401 (ex: falha temporária 500 no backend ou rede),
+              // NÃO desloga o usuário! Mantém a sessão do backup ativa:
+              if (err?.status !== 401 && backup.token && backup.user) {
+                return {
+                  data: {
+                    session: {
+                      access_token: backup.token,
+                      user: backup.user,
+                    },
+                  },
+                  error: null,
+                };
+              }
+
               clearAccessToken();
+              return { data: { session: null }, error: null };
             }
           }
 
-          // Se não há backup ou expirou, tenta refresh padrão via cookie
-          try {
-            const ref = await apiClient.auth.refresh();
-            return {
-              data: {
-                session: {
-                  access_token: ref.access_token || ref.accessToken,
-                  user: ref.user,
-                  expires_in: ref.expires_in,
+          // Se só tem refreshToken (sem token de acesso prévio)
+          if (backup?.refreshToken) {
+            try {
+              const ref = await apiClient.auth.refresh(backup.refreshToken);
+              const token = ref.access_token || ref.accessToken;
+              return {
+                data: {
+                  session: {
+                    access_token: token,
+                    user: ref.user || backup.user,
+                    expires_in: ref.expiresInSeconds || ref.expires_in,
+                  },
                 },
-              },
-              error: null,
-            };
-          } catch {
-            return { data: { session: null }, error: null };
+                error: null,
+              };
+            } catch {
+              clearAccessToken();
+              return { data: { session: null }, error: null };
+            }
           }
+
+          return { data: { session: null }, error: null };
         }
+
         const user = await apiClient.auth.getMe();
         return {
           data: {
