@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Lock, User, ArrowRight, AlertCircle, Calendar } from 'lucide-react';
 import { supabase } from '../../lib/apiClient';
+import { PwaInstallPrompt } from '../../components/PwaInstallPrompt';
 
 export default function EmployeePortalLogin() {
   const [cpf, setCpf] = useState('');
@@ -185,6 +186,9 @@ export default function EmployeePortalLogin() {
           </p>
         </div>
       </div>
+
+      {/* Prompt PWA para instalação no celular */}
+      <PwaInstallPrompt />
     </div>
   );
 }

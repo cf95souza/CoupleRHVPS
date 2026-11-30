@@ -24,12 +24,12 @@ export default function Login() {
         password,
       });
       if (error) {
-        setError("Credenciais inválidas. Verifique seu e-mail e senha.");
+        setError(error.message || "Credenciais inválidas. Verifique seu e-mail e senha.");
         return;
       }
       navigate(from, { replace: true });
     } catch (err: any) {
-      setError("Erro de conexão. Tente novamente.");
+      setError(err.message || "Erro de conexão. Tente novamente.");
     } finally {
       setLoading(false);
     }

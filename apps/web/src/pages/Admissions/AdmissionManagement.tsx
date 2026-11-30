@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Users,
   UserPlus,
@@ -329,7 +330,7 @@ export default function AdmissionManagement() {
       </div>
 
       {/* MODAL: NOVO CONVITE */}
-      {isNewModalOpen && (
+      {isNewModalOpen && createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
@@ -470,11 +471,12 @@ export default function AdmissionManagement() {
               </form>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MODAL: AUDITORIA E HOMOLOGAÇÃO DO DP */}
-      {selectedInvite && (
+      {selectedInvite && createPortal(
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
           <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
             <div className="flex justify-between items-center border-b border-slate-100 pb-3">
@@ -607,7 +609,8 @@ export default function AdmissionManagement() {
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

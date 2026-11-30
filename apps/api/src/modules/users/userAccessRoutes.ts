@@ -107,6 +107,82 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
   );
 
   /**
+   * GET /api/v1/users/me/companies
+   * Retorna as empresas autorizadas para o usuário logado
+   */
+  app.get('/me/companies', { preHandler: [authenticate] }, async (request, reply) => {
+    const tenantId = request.user!.tenant_id;
+    const userId = request.user!.sub;
+    const role = request.user!.role;
+
+    if (!request.withContext) {
+      return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+    }
+
+    try {
+      const companies = await request.withContext(async (client) => {
+        // Se for ADMIN/System Admin, retorna todas as empresas do tenant
+        if (role === 'ADMIN' || role === 'system_admin' || role === 'tenant_admin') {
+          const { rows } = await client.query(
+            `SELECT id, corporate_name, trade_name, cnpj, is_active
+             FROM public.companies
+             WHERE tenant_id = $1::uuid
+             ORDER BY corporate_name ASC;`,
+            [tenantId]
+          );
+          return rows;
+        }
+
+        // Verifica o scope_mode do tenant_user
+        const tuRes = await client.query(
+          `SELECT id, scope_mode
+           FROM public.tenant_users
+           WHERE user_id = $1::uuid AND tenant_id = $2::uuid;`,
+          [userId, tenantId]
+        );
+
+        const scopeMode = tuRes.rows[0]?.scope_mode;
+        if (scopeMode === 'ALL') {
+          const { rows } = await client.query(
+            `SELECT id, corporate_name, trade_name, cnpj, is_active
+             FROM public.companies
+             WHERE tenant_id = $1::uuid
+             ORDER BY corporate_name ASC;`,
+            [tenantId]
+          );
+          return rows;
+        }
+
+        // Se for RESTRICTED, busca as empresas atribuídas explicitamente
+        const { rows } = await client.query(
+          `SELECT c.id, c.corporate_name, c.trade_name, c.cnpj, c.is_active
+           FROM public.companies c
+           JOIN public.tenant_user_scopes s ON s.scope_target_id = c.id
+           JOIN public.tenant_users tu ON tu.id = s.tenant_user_id
+           WHERE tu.user_id = $1::uuid 
+             AND tu.tenant_id = $2::uuid
+             AND s.scope_type = 'COMPANY'
+           ORDER BY c.corporate_name ASC;`,
+          [userId, tenantId]
+        );
+
+        return rows;
+      });
+
+      return reply.send({
+        success: true,
+        data: companies,
+      });
+    } catch (err: any) {
+      request.log.error(err, '[USER_ACCESS] Erro ao consultar empresas autorizadas do usuário');
+      return reply.status(500).send({
+        success: false,
+        error: 'Falha ao consultar empresas autorizadas.',
+      });
+    }
+  });
+
+  /**
    * GET /api/v1/users/accessible-contracts
    * Retorna os contratos acessíveis sob o escopo organizacional do usuário logado (RBAC-02)
    */

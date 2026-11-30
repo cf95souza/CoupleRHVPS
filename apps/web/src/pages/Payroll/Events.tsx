@@ -183,7 +183,7 @@ export default function () {
         .from("payroll_rubrics")
         .select("id, code, name, type")
         .eq("tenant_id", tenantData.tenant_id)
-        .eq("is_active", true)
+        .eq("status", "ACTIVE")
         .order("code", { ascending: true });
 
       if (rData) {
@@ -228,7 +228,7 @@ export default function () {
 
     if (error) {
       console.error("Erro na busca de eventos:", error);
-      toast.error(`Erro Supabase: ${error.message || '400 Bad Request'}. Dica: Se acabou de criar a tabela, rode 'NOTIFY pgrst, "reload schema";' no SQL Editor.`);
+      toast.error('Erro ao carregar eventos da folha: ' + (error.message || 'Falha na comunicação com o servidor.'));
     }
 
     if (!error && data) {

@@ -229,7 +229,7 @@ export default function UnionsList() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-            <Scale className="text-primary h-7 w-7" />
+            <Scale className="text-primary-600 h-7 w-7" />
             Sindicatos e Convenções Coletivas (CCT)
           </h1>
           <p className="text-sm text-slate-500 mt-1">
@@ -238,7 +238,7 @@ export default function UnionsList() {
         </div>
         <button
           onClick={() => setIsUnionModalOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary/90 transition shadow-sm"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-primary-600 text-white text-sm font-semibold rounded-lg hover:bg-primary-700 shadow-sm cursor-pointer transition shadow-sm"
         >
           <Plus size={16} />
           Novo Sindicato
@@ -274,7 +274,7 @@ export default function UnionsList() {
       {/* Unions List */}
       {loading ? (
         <div className="flex flex-col items-center justify-center p-12 bg-white rounded-xl border border-slate-200">
-          <Loader2 className="h-8 w-8 text-primary animate-spin mb-2" />
+          <Loader2 className="h-8 w-8 text-primary-600 animate-spin mb-2" />
           <p className="text-sm text-slate-500">Carregando sindicatos cadastrados...</p>
         </div>
       ) : unions.length === 0 ? (
@@ -286,7 +286,7 @@ export default function UnionsList() {
           </p>
           <button
             onClick={() => setIsUnionModalOpen(true)}
-            className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary/90 transition"
+            className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-primary-600 text-white text-sm font-semibold rounded-lg hover:bg-primary-700 shadow-sm cursor-pointer transition"
           >
             <Plus size={16} />
             Cadastrar Primeiro Sindicato
@@ -611,7 +611,7 @@ export default function UnionsList() {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary/90 flex items-center gap-2"
+                  className="px-4 py-2 bg-primary-600 text-white text-sm font-semibold rounded-lg hover:bg-primary-700 shadow-sm cursor-pointer flex items-center gap-2"
                 >
                   {saving && <Loader2 size={16} className="animate-spin" />}
                   Salvar Sindicato
@@ -843,7 +843,7 @@ export default function UnionsList() {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary/90 flex items-center gap-2"
+                  className="px-4 py-2 bg-primary-600 text-white text-sm font-semibold rounded-lg hover:bg-primary-700 shadow-sm cursor-pointer flex items-center gap-2"
                 >
                   {saving && <Loader2 size={16} className="animate-spin" />}
                   Salvar Convenção Coletiva

@@ -1,6 +1,18 @@
 import { FastifyPluginAsync } from 'fastify';
 import { authenticate } from '../auth/authMiddleware.js';
 
+// Mapeamento de nomes de tabelas legadas/aliases para os nomes reais no PostgreSQL 17
+const TABLE_ALIASES: Record<string, string> = {
+  employment_contracts: 'contracts',
+  time_daily_summary: 'time_punch_daily_summaries',
+  payroll_rubrics: 'rubrics',
+  work_schedules: 'work_shifts',
+  vacation_vesting_periods: 'vacation_periods',
+  audit_logs_view: 'audit_logs',
+  afd_files: 'stored_files',
+};
+
+// Tabelas autorizadas com RLS nativo ativo
 const ALLOWED_TABLES = new Set([
   'companies',
   'establishments',
@@ -27,6 +39,7 @@ const ALLOWED_TABLES = new Set([
   'inss_parameters',
   'irrf_parameters',
   'general_legal_parameters',
+  'legal_versions',
   'benefit_catalogs',
   'employee_benefits',
   'employee_benefit_dependents',
@@ -45,8 +58,14 @@ const ALLOWED_TABLES = new Set([
   'payroll_memory_calc',
   'employee_deductions',
   'employee_documents',
+  'document_templates',
+  'worker_personal_documents',
+  'sst_health_exams',
+  'stored_files',
   'tenants',
   'tenant_users',
+  'tenant_settings',
+  'audit_logs',
 ]);
 
 const ALLOWED_RPC = new Set([
@@ -60,18 +79,48 @@ const ALLOWED_RPC = new Set([
   'has_permission',
 ]);
 
+/**
+ * Remove blocos de relação embutida como "companies (...)" da string de seleção de colunas físicas
+ */
+function stripNestedRelations(rawSelect: string): string {
+  let result = '';
+  let parenDepth = 0;
+  let wordBuffer = '';
+
+  for (let i = 0; i < rawSelect.length; i++) {
+    const char = rawSelect[i];
+
+    if (char === '(') {
+      parenDepth++;
+      wordBuffer = ''; // Descarta o nome da relação que antecedia o '('
+    } else if (char === ')') {
+      parenDepth = Math.max(0, parenDepth - 1);
+    } else if (parenDepth === 0) {
+      if (char === ',' || char === '\n' || char === '\r') {
+        result += wordBuffer + char;
+        wordBuffer = '';
+      } else {
+        wordBuffer += char;
+      }
+    }
+  }
+  result += wordBuffer;
+  return result;
+}
+
 export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', authenticate);
 
   // 1. Consulta Tipada a Tabelas do Banco de Dados com RLS Ativo
   app.get('/data/:table', async (request, reply) => {
     const { table } = request.params as { table: string };
+    const resolvedTable = TABLE_ALIASES[table] || table;
 
-    if (!ALLOWED_TABLES.has(table)) {
+    if (!ALLOWED_TABLES.has(resolvedTable)) {
       return reply.status(403).send({
         success: false,
         code: 'TABLE_ACCESS_DENIED',
-        error: `Acesso à tabela '${table}' não permitido pela política de segurança.`,
+        error: `Acesso à tabela '${table}' (${resolvedTable}) não permitido pela política de segurança.`,
       });
     }
 
@@ -83,19 +132,244 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     const selectParam = typeof query.select === 'string' && query.select.length > 0 ? query.select : '*';
     const limitParam = Math.min(1000, Math.max(1, parseInt(query.limit || '100', 10)));
 
-    // Sanitiza colunas no SELECT (permite apenas caracteres alfanuméricos, underscores e vírgulas)
-    const sanitizedSelect = selectParam === '*' ? '*' : selectParam.replace(/[^a-zA-Z0-9_,\s]/g, '');
+    // Extrai colunas diretas removendo relações embutidas
+    const directSelectPart = stripNestedRelations(selectParam);
+    const rawTokens = directSelectPart.split(',').map((t) => t.trim()).filter(Boolean);
 
-    // Extrai filtros simples (ex.: status=ACTIVE ou status=eq.ACTIVE)
+    const selectColumns: string[] = [];
+    let hasWildcard = false;
+
+    for (const token of rawTokens) {
+      if (token === '*') {
+        hasWildcard = true;
+        break;
+      }
+      const cleanCol = token.replace(/[^a-zA-Z0-9_]/g, '');
+      if (cleanCol) {
+        if ((resolvedTable === 'payslips' || resolvedTable === 'payroll_variable_events') && cleanCol === 'period_id') {
+          selectColumns.push(`"root"."payroll_period_id" AS period_id`);
+        } else if (resolvedTable === 'payroll_variable_events' && cleanCol === 'amount') {
+          selectColumns.push(`"root"."manual_value" AS amount`);
+        } else {
+          selectColumns.push(`"root"."${cleanCol}"`);
+        }
+      }
+    }
+
+    if (hasWildcard || selectColumns.length === 0) {
+      selectColumns.unshift('"root".*');
+    }
+
+    // Identifica e constrói subqueries JSON para relações embutidas conhecidas solicitadas no select
+    const lowerSelect = selectParam.toLowerCase();
+
+    // 1. Relação com companies
+    if (lowerSelect.includes('companies')) {
+      selectColumns.push(
+        `(SELECT json_build_object('id', c.id, 'corporate_name', c.corporate_name, 'trade_name', c.trade_name, 'cnpj', c.cnpj)
+          FROM public.companies c WHERE c.id = "root".company_id) AS companies`
+      );
+    }
+
+    // 2. Relação com people
+    if (lowerSelect.includes('people')) {
+      selectColumns.push(
+        `(SELECT json_build_object('id', p.id, 'full_name', p.full_name, 'cpf', p.cpf, 'email', p.email, 'phone', p.phone)
+          FROM public.people p WHERE p.id = "root".person_id) AS people`
+      );
+    }
+
+    // 3. Relação com workers
+    if (lowerSelect.includes('workers')) {
+      selectColumns.push(
+        `(SELECT json_build_object(
+            'id', w.id,
+            'esocial_matricula', w.esocial_matricula,
+            'person_id', w.person_id,
+            'people', (SELECT json_build_object('id', p.id, 'full_name', p.full_name, 'cpf', p.cpf, 'email', p.email, 'phone', p.phone)
+                       FROM public.people p WHERE p.id = w.person_id)
+          )
+          FROM public.workers w
+          WHERE w.id = CASE
+            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'worker_id' THEN "root".worker_id
+            ELSE NULL
+          END) AS workers`
+      );
+    }
+
+    // 4. Relação com employment_contracts / contracts
+    if (lowerSelect.includes('employment_contracts') || lowerSelect.includes('contracts')) {
+      selectColumns.push(
+        `(SELECT json_build_object(
+            'id', ct.id,
+            'company_id', ct.company_id,
+            'status', ct.status,
+            'base_salary', ct.base_salary,
+            'positions', (SELECT json_build_object('id', pos.id, 'title', pos.title, 'cbo', pos.cbo)
+                          FROM public.positions pos WHERE pos.id = ct.position_id),
+            'workers', (SELECT json_build_object(
+                          'id', w.id,
+                          'esocial_matricula', w.esocial_matricula,
+                          'people', (SELECT json_build_object('id', p.id, 'full_name', p.full_name)
+                                     FROM public.people p WHERE p.id = w.person_id)
+                        )
+                        FROM public.workers w WHERE w.id = ct.worker_id)
+          )
+          FROM public.contracts ct
+          WHERE ct.id = CASE
+            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'contract_id' THEN "root".contract_id
+            ELSE NULL
+          END) AS employment_contracts`
+      );
+    }
+
+    // 5. Relação com payroll_rubrics / rubrics
+    if (lowerSelect.includes('payroll_rubrics') || lowerSelect.includes('rubrics')) {
+      selectColumns.push(
+        `(SELECT json_build_object('id', r.id, 'code', r.code, 'name', r.name, 'type', r.type)
+          FROM public.rubrics r
+          WHERE r.id = CASE
+            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'rubric_id' THEN "root".rubric_id
+            ELSE NULL
+          END) AS payroll_rubrics`
+      );
+    }
+
+    // 6. Relação com departments
+    if (lowerSelect.includes('departments')) {
+      selectColumns.push(
+        `(SELECT json_build_object('id', d.id, 'name', d.name, 'code', d.code)
+          FROM public.departments d
+          WHERE d.id = CASE
+            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'department_id' THEN "root".department_id
+            ELSE NULL
+          END) AS departments`
+      );
+    }
+
+    // 7. Relação com positions
+    if (lowerSelect.includes('positions')) {
+      selectColumns.push(
+        `(SELECT json_build_object('id', pos.id, 'title', pos.title, 'cbo', pos.cbo)
+          FROM public.positions pos
+          WHERE pos.id = CASE
+            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'position_id' THEN "root".position_id
+            ELSE NULL
+          END) AS positions`
+      );
+    }
+
+    // 8. Relação com cost_centers
+    if (lowerSelect.includes('cost_centers')) {
+      selectColumns.push(
+        `(SELECT json_build_object('id', cc.id, 'name', cc.name, 'code', cc.code)
+          FROM public.cost_centers cc
+          WHERE cc.id = CASE
+            WHEN jsonb_typeof(to_jsonb("root".*)) = 'object' AND to_jsonb("root".*) ? 'cost_center_id' THEN "root".cost_center_id
+            ELSE NULL
+          END) AS cost_centers`
+      );
+    }
+
+    // Extrai e traduz filtros da query
     const conditions: string[] = [];
     const values: any[] = [];
     let idx = 1;
 
-    Object.entries(query).forEach(([k, v]) => {
-      if (['select', 'order', 'limit', 'offset'].includes(k)) return;
-      // Sanitiza nome da coluna
+    for (const [k, v] of Object.entries(query)) {
+      if (['select', 'order', 'limit', 'offset'].includes(k)) continue;
+
+      // Ignora chaves com ponto que referenciam relações secundárias
+      if (k.includes('.')) continue;
+
+      // 1. Tratamento de filtro especial __or (ex.: __or=company_id.eq.UUID,company_id.is.null)
+      if (k === '__or') {
+        const orParts: string[] = [];
+        const rawParts = String(v).split(',');
+
+        for (const part of rawParts) {
+          const trimmed = part.trim();
+          if (trimmed.endsWith('.is.null')) {
+            const col = trimmed.replace('.is.null', '').replace(/[^a-zA-Z0-9_]/g, '');
+            if (col) orParts.push(`"root"."${col}" IS NULL`);
+          } else if (trimmed.includes('.eq.')) {
+            const [colRaw, valRaw] = trimmed.split('.eq.');
+            const col = (colRaw || '').replace(/[^a-zA-Z0-9_]/g, '');
+            if (col && valRaw !== undefined) {
+              orParts.push(`"root"."${col}" = $${idx}`);
+              values.push(valRaw);
+              idx++;
+            }
+          }
+        }
+
+        if (orParts.length > 0) {
+          conditions.push(`(${orParts.join(' OR ')})`);
+        }
+        continue;
+      }
+
+      // 2. Operador __in (ex.: code__in=801,802,150)
+      if (k.endsWith('__in')) {
+        const col = k.replace('__in', '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          const inVals = String(v).split(',').map((s) => s.trim());
+          conditions.push(`"root"."${col}" = ANY($${idx})`);
+          values.push(inVals);
+          idx++;
+        }
+        continue;
+      }
+
+      // 3. Operador __gte (ex.: date__gte=2026-01-01)
+      if (k.endsWith('__gte')) {
+        const col = k.replace('__gte', '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          conditions.push(`"root"."${col}" >= $${idx}`);
+          values.push(String(v));
+          idx++;
+        }
+        continue;
+      }
+
+      // 4. Operador __lte (ex.: date__lte=2026-12-31)
+      if (k.endsWith('__lte')) {
+        const col = k.replace('__lte', '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          conditions.push(`"root"."${col}" <= $${idx}`);
+          values.push(String(v));
+          idx++;
+        }
+        continue;
+      }
+
+      // 5. Operador __is (ex.: deleted_at__is=null)
+      if (k.endsWith('__is')) {
+        const col = k.replace('__is', '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          if (String(v).toLowerCase() === 'null') {
+            conditions.push(`"root"."${col}" IS NULL`);
+          } else {
+            conditions.push(`"root"."${col}" = $${idx}`);
+            values.push(String(v));
+            idx++;
+          }
+        }
+        continue;
+      }
+
+      // 6. Operador __is_not (ex.: deleted_at__is_not=null)
+      if (k.endsWith('__is_not')) {
+        const col = k.replace('__is_not', '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col && String(v).toLowerCase() === 'null') {
+          conditions.push(`"root"."${col}" IS NOT NULL`);
+        }
+        continue;
+      }
+
+      // 7. Filtros padrão por coluna
       const colName = k.replace(/[^a-zA-Z0-9_]/g, '');
-      if (!colName) return;
+      if (!colName) continue;
 
       let val = String(v);
       let op = '=';
@@ -110,10 +384,21 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
         val = `%${val.substring(6)}%`;
       }
 
-      conditions.push(`"${colName}" ${op} $${idx}`);
-      values.push(val);
+      let finalCol = colName;
+      let finalVal = val;
+      if (resolvedTable === 'rubrics' && colName === 'is_active') {
+        finalCol = 'status';
+        finalVal = (finalVal === 'false' || finalVal === '0') ? 'RETIRED' : 'ACTIVE';
+      } else if ((resolvedTable === 'payslips' || resolvedTable === 'payroll_variable_events') && colName === 'period_id') {
+        finalCol = 'payroll_period_id';
+      } else if (resolvedTable === 'payroll_variable_events' && colName === 'amount') {
+        finalCol = 'manual_value';
+      }
+
+      conditions.push(`"root"."${finalCol}" ${op} $${idx}`);
+      values.push(finalVal);
       idx++;
-    });
+    }
 
     // Ordenação
     let orderByClause = '';
@@ -122,12 +407,12 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       const cleanCol = (orderCol || '').replace(/[^a-zA-Z0-9_]/g, '');
       const cleanDir = orderDir?.toLowerCase() === 'desc' ? 'DESC' : 'ASC';
       if (cleanCol) {
-        orderByClause = `ORDER BY "${cleanCol}" ${cleanDir}`;
+        orderByClause = `ORDER BY "root"."${cleanCol}" ${cleanDir}`;
       }
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const sql = `SELECT ${sanitizedSelect} FROM public."${table}" ${whereClause} ${orderByClause} LIMIT $${idx};`;
+    const sql = `SELECT ${selectColumns.join(', ')} FROM public."${resolvedTable}" "root" ${whereClause} ${orderByClause} LIMIT $${idx};`;
     values.push(limitParam);
 
     try {
@@ -142,7 +427,7 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
         count: rows.length,
       });
     } catch (err: any) {
-      request.log.error(err, `[DATA_BRIDGE] Erro na consulta da tabela ${table}`);
+      request.log.error(err, `[DATA_BRIDGE] Erro na consulta da tabela ${resolvedTable} (${table})`);
       return reply.status(500).send({
         success: false,
         error: `Erro ao consultar tabela ${table}: ${err.message}`,
@@ -153,8 +438,9 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
   // 2. Inserção Segura via Data Bridge
   app.post('/data/:table', async (request, reply) => {
     const { table } = request.params as { table: string };
+    const resolvedTable = TABLE_ALIASES[table] || table;
 
-    if (!ALLOWED_TABLES.has(table)) {
+    if (!ALLOWED_TABLES.has(resolvedTable)) {
       return reply.status(403).send({ success: false, error: 'Acesso negado à tabela.' });
     }
 
@@ -167,13 +453,29 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(400).send({ success: false, error: 'Corpo da requisição inválido.' });
     }
 
-    // Injeta tenant_id do contexto autenticado
+    // Injeta tenant_id do contexto autenticado se a tabela pertencer a tenant
     const dataToInsert: Record<string, any> = { ...body, tenant_id: request.user!.tenant_id };
+
+    if ((resolvedTable === 'payslips' || resolvedTable === 'payroll_variable_events') && dataToInsert.period_id !== undefined) {
+      if (!dataToInsert.payroll_period_id) dataToInsert.payroll_period_id = dataToInsert.period_id;
+      delete dataToInsert.period_id;
+    }
+    if (resolvedTable === 'payroll_variable_events' && dataToInsert.amount !== undefined) {
+      if (dataToInsert.manual_value === undefined) dataToInsert.manual_value = dataToInsert.amount;
+      delete dataToInsert.amount;
+    }
+    if (resolvedTable === 'payroll_variable_events' && dataToInsert.company_id !== undefined) {
+      delete dataToInsert.company_id;
+    }
+    if (resolvedTable === 'rubrics' && dataToInsert.is_active !== undefined) {
+      if (!dataToInsert.status) dataToInsert.status = dataToInsert.is_active ? 'ACTIVE' : 'RETIRED';
+      delete dataToInsert.is_active;
+    }
     const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
     const placeholders = cols.map((_, i) => `$${i + 1}`);
     const vals = cols.map((c) => dataToInsert[c]);
 
-    const sql = `INSERT INTO public."${table}" (${cols.map((c) => `"${c}"`).join(', ')})
+    const sql = `INSERT INTO public."${resolvedTable}" (${cols.map((c) => `"${c}"`).join(', ')})
                  VALUES (${placeholders.join(', ')})
                  RETURNING *;`;
 
@@ -189,7 +491,129 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
-  // 3. Execução Controlada de RPC (Funções do Banco)
+  // 3. Atualização Segura via Data Bridge
+  app.patch('/data/:table', async (request, reply) => {
+    const { table } = request.params as { table: string };
+    const resolvedTable = TABLE_ALIASES[table] || table;
+
+    if (!ALLOWED_TABLES.has(resolvedTable)) {
+      return reply.status(403).send({ success: false, error: 'Acesso negado à tabela.' });
+    }
+
+    if (!request.withContext) {
+      return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+    }
+
+    const body = request.body as Record<string, any>;
+    const updateData = body?.data || body;
+    const filters = body?.filters || {};
+
+    if (!updateData || typeof updateData !== 'object') {
+      return reply.status(400).send({ success: false, error: 'Dados para atualização não fornecidos.' });
+    }
+
+    if ((resolvedTable === 'payslips' || resolvedTable === 'payroll_variable_events') && updateData.period_id !== undefined) {
+      if (!updateData.payroll_period_id) updateData.payroll_period_id = updateData.period_id;
+      delete updateData.period_id;
+    }
+    if (resolvedTable === 'payroll_variable_events' && updateData.amount !== undefined) {
+      if (updateData.manual_value === undefined) updateData.manual_value = updateData.amount;
+      delete updateData.amount;
+    }
+    if (resolvedTable === 'rubrics' && updateData.is_active !== undefined) {
+      if (!updateData.status) updateData.status = updateData.is_active ? 'ACTIVE' : 'RETIRED';
+      delete updateData.is_active;
+    }
+
+    const setClauses: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+
+    Object.entries(updateData).forEach(([k, v]) => {
+      const col = k.replace(/[^a-zA-Z0-9_]/g, '');
+      if (col && col !== 'id' && col !== 'created_at') {
+        setClauses.push(`"${col}" = $${idx}`);
+        values.push(v);
+        idx++;
+      }
+    });
+
+    if (setClauses.length === 0) {
+      return reply.status(400).send({ success: false, error: 'Nenhuma coluna válida para atualização.' });
+    }
+
+    const whereConditions: string[] = [];
+    Object.entries(filters).forEach(([k, v]) => {
+      const col = k.replace(/[^a-zA-Z0-9_]/g, '');
+      if (col) {
+        whereConditions.push(`"${col}" = $${idx}`);
+        values.push(v);
+        idx++;
+      }
+    });
+
+    const whereSql = whereConditions.length > 0 ? `WHERE ${whereConditions.join(' AND ')}` : '';
+    const sql = `UPDATE public."${resolvedTable}" SET ${setClauses.join(', ')} ${whereSql} RETURNING *;`;
+
+    try {
+      const updated = await request.withContext(async (client) => {
+        const { rows } = await client.query(sql, values);
+        return rows;
+      });
+      return reply.send({ success: true, data: updated });
+    } catch (err: any) {
+      return reply.status(400).send({ success: false, error: err.message });
+    }
+  });
+
+  // 4. Exclusão Segura via Data Bridge
+  app.delete('/data/:table', async (request, reply) => {
+    const { table } = request.params as { table: string };
+    const resolvedTable = TABLE_ALIASES[table] || table;
+
+    if (!ALLOWED_TABLES.has(resolvedTable)) {
+      return reply.status(403).send({ success: false, error: 'Acesso negado à tabela.' });
+    }
+
+    if (!request.withContext) {
+      return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+    }
+
+    const query = request.query as Record<string, any>;
+    const whereConditions: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+
+    Object.entries(query).forEach(([k, v]) => {
+      let col = k.replace(/[^a-zA-Z0-9_]/g, '');
+      if (col) {
+        if ((resolvedTable === 'payslips' || resolvedTable === 'payroll_variable_events') && col === 'period_id') {
+          col = 'payroll_period_id';
+        }
+        whereConditions.push(`"${col}" = $${idx}`);
+        values.push(v);
+        idx++;
+      }
+    });
+
+    if (whereConditions.length === 0) {
+      return reply.status(400).send({ success: false, error: 'Condição WHERE obrigatória para exclusão.' });
+    }
+
+    const sql = `DELETE FROM public."${resolvedTable}" WHERE ${whereConditions.join(' AND ')} RETURNING *;`;
+
+    try {
+      const deleted = await request.withContext(async (client) => {
+        const { rows } = await client.query(sql, values);
+        return rows;
+      });
+      return reply.send({ success: true, data: deleted });
+    } catch (err: any) {
+      return reply.status(400).send({ success: false, error: err.message });
+    }
+  });
+
+  // 5. Execução Controlada de RPC (Funções do Banco)
   app.post('/rpc/:functionName', async (request, reply) => {
     const { functionName } = request.params as { functionName: string };
 
@@ -209,7 +633,6 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
 
     try {
       const result = await request.withContext(async (client) => {
-        // Constrói chamada SQL para a função
         const keys = Object.keys(body);
         const placeholders = keys.map((_, i) => `$${i + 1}`).join(', ');
         const sql = `SELECT public."${functionName}"(${placeholders}) AS res;`;

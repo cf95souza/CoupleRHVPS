@@ -253,6 +253,59 @@ export const payrollPeriodRoutes: FastifyPluginAsync = async (app) => {
     }
   );
 
+  // Listagem de Períodos da Folha de Pagamento (Contabilidade, eSocial e Fechamento)
+  app.get(
+    '/periods',
+    { preHandler: [authenticate, requireAnyPermission(['calculate_payroll', 'view_payslips', 'view_payroll_accounting'])] },
+    async (request, reply) => {
+      if (!request.withContext) {
+        return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+      }
+
+      const query = request.query as Record<string, any>;
+      const companyId = query.company_id || query.companyId;
+      const year = query.year ? parseInt(query.year, 10) : undefined;
+      const type = query.type;
+
+      const conditions: string[] = [];
+      const values: any[] = [];
+      let idx = 1;
+
+      if (companyId) {
+        conditions.push(`company_id = $${idx}::uuid`);
+        values.push(companyId);
+        idx++;
+      }
+
+      if (year && !isNaN(year)) {
+        conditions.push(`year = $${idx}`);
+        values.push(year);
+        idx++;
+      }
+
+      if (type) {
+        conditions.push(`type = $${idx}`);
+        values.push(type);
+        idx++;
+      }
+
+      const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const sql = `SELECT * FROM public.payroll_periods ${whereClause} ORDER BY year DESC, month DESC;`;
+
+      try {
+        const rows = await request.withContext(async (client) => {
+          const { rows: result } = await client.query(sql, values);
+          return result;
+        });
+
+        return reply.send({ success: true, data: rows });
+      } catch (err: any) {
+        request.log.error(err, '[PAYROLL_PERIODS] Erro ao listar períodos');
+        return reply.status(500).send({ success: false, error: err.message });
+      }
+    }
+  );
+
   // Consulta ao Ledger de IRRF em Regime de Caixa (FOLHA-02)
   app.get(
     '/periods/:id/irrf-cash-ledger',

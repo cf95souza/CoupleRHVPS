@@ -734,6 +734,93 @@ export default function () {
         <div className="col-span-1 md:col-span-3">
           {activePeriod ? (
             <div className="space-y-6">
+              {/* Esteira de Processamento em 4 Etapas Visíveis (Enterprise Stepper - FEAT-UX-01) */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  {/* Etapa 1 */}
+                  <div className={`flex items-center gap-3 p-3 rounded-lg border transition-all ${
+                    ['DRAFT', 'REOPENED'].includes(activePeriod.status)
+                      ? 'bg-primary-50 border-primary-300 text-primary-900 shadow-sm'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}>
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${
+                      ['DRAFT', 'REOPENED'].includes(activePeriod.status)
+                        ? 'bg-primary-600 text-white'
+                        : 'bg-emerald-600 text-white'
+                    }`}>
+                      {['DRAFT', 'REOPENED'].includes(activePeriod.status) ? '1' : <CheckCircle2 size={16} />}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Etapa 1</p>
+                      <p className="text-xs font-bold truncate">Parâmetros & Escopo</p>
+                    </div>
+                  </div>
+
+                  {/* Etapa 2 */}
+                  <button
+                    onClick={() => setShowAuditModal(true)}
+                    className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-slate-700 hover:text-indigo-900 transition-all text-left"
+                    title="Varredura de consistência pré-cálculo"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-sm shrink-0">
+                      <ShieldCheck size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-500">Etapa 2</p>
+                      <p className="text-xs font-bold truncate">Checklist Pré-Cálculo</p>
+                    </div>
+                  </button>
+
+                  {/* Etapa 3 */}
+                  <div className={`flex items-center gap-3 p-3 rounded-lg border transition-all ${
+                    processing || activePeriod.status === 'CALCULATING'
+                      ? 'bg-amber-50 border-amber-300 text-amber-900 animate-pulse'
+                      : activePeriod.processing_date
+                      ? 'bg-slate-50 border-slate-200 text-slate-700'
+                      : 'bg-slate-50 border-slate-200 text-slate-500'
+                  }`}>
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${
+                      processing
+                        ? 'bg-amber-500 text-white'
+                        : activePeriod.processing_date
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}>
+                      {processing ? <Loader2 size={16} className="animate-spin" /> : activePeriod.processing_date ? <CheckCircle2 size={16} /> : '3'}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Etapa 3</p>
+                      <p className="text-xs font-bold truncate">Motor de Cálculo</p>
+                    </div>
+                  </div>
+
+                  {/* Etapa 4 */}
+                  <div className={`flex items-center gap-3 p-3 rounded-lg border transition-all ${
+                    activePeriod.status === 'CLOSED'
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                      : activePeriod.status === 'CONFERENCE' || activePeriod.status === 'CALCULATED'
+                      ? 'bg-primary-50 border-primary-300 text-primary-900'
+                      : 'bg-slate-50 border-slate-200 text-slate-400'
+                  }`}>
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${
+                      activePeriod.status === 'CLOSED'
+                        ? 'bg-emerald-600 text-white'
+                        : activePeriod.status === 'CONFERENCE' || activePeriod.status === 'CALCULATED'
+                        ? 'bg-primary-600 text-white'
+                        : 'bg-slate-200 text-slate-500'
+                    }`}>
+                      {activePeriod.status === 'CLOSED' ? <CheckCircle2 size={16} /> : '4'}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Etapa 4</p>
+                      <p className="text-xs font-bold truncate">
+                        {activePeriod.status === 'CLOSED' ? 'Folha Fechada' : 'Conferência & Fechamento'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {/* Card de Ação */}
               <div className="panel p-6 bg-white border-l-4 border-l-primary-600 shadow-lg relative overflow-hidden">
                 {/* Decoração Visual */}
@@ -938,6 +1025,40 @@ export default function () {
                   )}
                 </div>
               </div>
+
+              {/* Cards de Resumo Global da Folha (FEAT-UX-01) */}
+              {filteredPayslips.length > 0 && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Total Proventos (Bruto)</p>
+                    <p className="text-xl font-bold font-mono text-slate-900 mt-1">
+                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (p.total_earnings || 0), 0))}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{filteredPayslips.length} contratos processados</p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600">Total Descontos</p>
+                    <p className="text-xl font-bold font-mono text-slate-900 mt-1">
+                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (p.total_deductions || 0), 0))}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">INSS, IRRF e deduções</p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-primary-600">Total Líquido a Pagar</p>
+                    <p className="text-xl font-bold font-mono text-primary-700 mt-1">
+                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (p.net_salary || 0), 0))}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">Valor bancário líquido</p>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">FGTS a Recolher</p>
+                    <p className="text-xl font-bold font-mono text-slate-900 mt-1">
+                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (p.fgts_month || 0), 0))}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">Guia FGTS Digital</p>
+                  </div>
+                </div>
+              )}
 
               {/* Lista de Holerites */}
               <div className="panel overflow-hidden">

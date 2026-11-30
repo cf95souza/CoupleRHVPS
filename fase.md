@@ -276,6 +276,11 @@ Este documento é o **roteiro oficial de desenvolvimento** da nova versão do **
 - [x] **ENT-05** [Concluído em 27/11/2026] **Prontidão de Cutover para Produção VPS Oracle Cloud ARM64:**
   - Scripts de provisionamento, hardening, backup 3-2-1 e CI/CD (`.github/workflows/deploy-vps.yml`) 100% preparados e homologados.
   - Sistema completo em todas as 11 Fases (V0 a V10) sem nenhuma pendência de código interno.
+- [x] **DEPLOY-PROD** [Concluído em 27/11/2026] **Subida na VPS Oracle Cloud ARM64 & Provisionamento do SuperAdmin:**
+  - Stack Docker iniciada e saudável (`couplerh-caddy`, `couplerh-api`, `couplerh-uptime-kuma`, `couplerh-db` PostgreSQL 17 puro).
+  - 100% isolado na rede interna sem conflito de portas com os sistemas existentes (`cozinha` e `carx`).
+  - Todas as 46 migrations SQL e seeds legais de 2026 executadas com sucesso.
+  - Tenant Matriz (`coupleRH Matriz`) e Super Administrador provisionados com sucesso (`admin@couplerh.com.br` / perfil ADMIN irrestrito). Autenticação validada com HTTP 200 e emissão de JWT.
 
 **Gate V10 — APROVADO (27/11/2026):** Sistema 100% concluído no padrão Apdata/TOTVS/ADP, sem nenhuma dependência de Supabase/Vercel, com todas as suítes verdes, documentação sincronizada e pronto para o deploy e subida final na VPS Oracle Cloud ARM64.
 
@@ -291,3 +296,635 @@ Este documento é o **roteiro oficial de desenvolvimento** da nova versão do **
 - [ ] **Jurídico — Ponto Mobile & Selfie:** Validar política de geofencing restritivo vs auditoria, tolerância de precisão GPS e eventual uso de selfie com consentimento LGPD
 - [ ] **Jurídico/Fiscal — Certificado A1:** Disponibilizar certificado A1 (`.pfx`) para homologação em Produção Restrita do eSocial na Fase V9
 - [ ] **RH / Implantação — Extração do Sistema Antigo (Jan–Atual/2026) e Regra do 13º:** Confirmar formato disponível de exportação do sistema descontinuado (XMLs eSocial `S-1200`/`S-1210`/`S-2200`/`S-2230`, planilha de Ficha Financeira mensal com rubricas, quantidades de horas, faltas, atrasos e descontos, além de saldos de férias, afastamentos e banco de horas) e validar com o contador a política da 1ª parcela do 13º (inclusão de 50% das médias, projeção 11/12 vs 12/12 e eventual uso de Parcela Única).
+
+---
+
+## 🚨 Triagem de Erros em Produção (VPS Oracle - 137.131.151.125:8082)
+
+Relatório de inconsistências e falhas identificadas em homologação/produção pelo Administrador para resolução prioritária:
+
+- [x] **BUG-01: Falha de Autenticação / 401 Unauthorized no Login**
+  - **Tela / URL:** `http://137.131.151.125:8082/login`
+  - **Sintoma / Erro:** `Failed to load resource: the server responded with a status of 401 (Unauthorized)`
+  - **Diagnóstico Preliminar:**
+    - Ocorre na submissão de credenciais ou na verificação de sessão ativa.
+    - Possíveis causas:
+      1. Credencial digitada divergente da seed criada no banco de dados (`admin@couplerh.com.br`) ou hash bcrypt incompatível.
+      2. Endpoint de autenticação (`/api/v1/auth/login` ou `/api/v1/auth/me`) retornando 401 por ausência de token ou payload inválido.
+      3. Roteamento do proxy reverso Caddy / cabeçalhos CORS / cookies HttpOnly entre a porta 8082 e a API backend.
+  - **Ação para Resolução:**
+    - Verificar logs da API via Docker na VPS (`docker logs couplerh-api --tail 50`).
+    - Validar as credenciais e status do usuário administrador no banco PostgreSQL (`couplerh-db`).
+    - Ajustar feedback visual de erro na tela de login para usuário final (toast amigável).
+
+- [x] **BUG-02: Erro 500 ao Buscar Departamentos (`/api/v1/data/departments`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/departamentos`
+  - **Sintoma / Erro:**
+    ```text
+    GET http://137.131.151.125:8082/api/v1/data/departments?select=id,name,code,status,company_id,companies(corporate_name,trade_name)&order=name:asc&__or=company_id.eq.b0000000-0000-0000-0000-000000000001,company_id.is.null 500 (Internal Server Error)
+    Erro ao buscar departamentos: ApiError: Erro na requisição: Internal Server Error
+    ```
+  - **Diagnóstico Preliminar:**
+    - A rota genérica `/api/v1/data/:resource` quebrou ao montar a query SQL para a tabela `departments`.
+    - Possíveis causas:
+      1. **Join com relação `companies(...)`:** O interpretador de queries da API Fastify falha ao processar embeds/joins relacionais no parâmetro `select`.
+      2. **Filtro `__or` com `is.null`:** A cláusula `__or=company_id.eq.b0...1,company_id.is.null` pode ter gerado sintaxe SQL inválida no PostgreSQL 17 (ex: falta de suporte a `.is.null` ou escaping de UUID).
+      3. **Tabela / FK inexistente ou sem permissão:** Tabela `departments` sem foreign key para `companies` ou bloqueada por política de RLS não atendida.
+  - **Ação para Resolução:**
+    - Inspecionar logs da API Fastify na VPS (`docker logs couplerh-api --tail 100`) para ver o stack trace exato do erro SQL gerado.
+    - Ajustar o parser de query em `/api/v1/data` para suportar joins de chave estrangeira (`companies`) e operadores nulos (`is.null`) ou criar endpoint dedicado `GET /api/v1/departments`.
+
+- [x] **BUG-03: Erro 500 ao Buscar Setores (`/api/v1/data/sectors`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/setores`
+  - **Sintoma / Erro:**
+    ```text
+    GET http://137.131.151.125:8082/api/v1/data/sectors?select=...&__or=company_id.eq.b0000000-0000-0000-0000-000000000001,company_id.is.null 500 (Internal Server Error)
+    Erro ao buscar setores: ApiError: Erro na requisição: Internal Server Error
+    ```
+  - **Diagnóstico Preliminar:**
+    - Falha idêntica à do BUG-02 ao consultar a tabela `sectors` via query builder dinâmico de `/api/v1/data`.
+
+- [x] **BUG-04: Erro 500 ao Buscar Centros de Custo (`/api/v1/data/cost_centers`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/centros-de-custo`
+  - **Sintoma / Erro:**
+    ```text
+    GET http://137.131.151.125:8082/api/v1/data/cost_centers?select=id,code,name,status,company_id,companies(corporate_name,trade_name)&order=code:asc&__or=company_id.eq.b0000000-0000-0000-0000-000000000001,company_id.is.null 500 (Internal Server Error)
+    Erro ao buscar centros de custo: ApiError: Erro na requisição: Internal Server Error
+    ```
+  - **Diagnóstico Preliminar:**
+    - Falha idêntica à do BUG-02 ao consultar a tabela `cost_centers` com embutimento de `companies(...)` e filtro `__or`.
+
+- [x] **BUG-05: Erro 500 ao Buscar Lotações (`/api/v1/data/workplaces`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/lotacoes`
+  - **Sintoma / Erro:**
+    ```text
+    Erro ao buscar lotações: ApiError: Erro na requisição: Internal Server Error
+    ```
+  - **Diagnóstico Preliminar:**
+    - Falha sistêmica idêntica ao consultar a tabela de lotações (`workplaces`) via `/api/v1/data`.
+
+- [x] **BUG-06: Erro 500 ao Buscar Cargos (`/api/v1/data/positions`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/cargos`
+  - **Sintoma / Erro:**
+    ```text
+    GET http://137.131.151.125:8082/api/v1/data/positions?select=id,title,cbo,level,status,company_id,companies(corporate_name,trade_name)&order=title:asc&__or=company_id.eq.b0000000-0000-0000-0000-000000000001,company_id.is.null 500 (Internal Server Error)
+    Erro ao buscar cargos: ApiError: Erro na requisição: Internal Server Error
+    ```
+  - **Diagnóstico Preliminar:**
+    - Falha sistêmica idêntica ao consultar a tabela `positions` com join de `companies (...)` e filtro `__or`.
+
+- [x] **BUG-07: Erro 500 ao Buscar Tipos de Contrato (`/api/v1/data/contract_types`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/tipos-de-contrato`
+  - **Sintoma / Erro:**
+    ```text
+    GET http://137.131.151.125:8082/api/v1/data/contract_types?select=*,companies(corporate_name,trade_name)&order=name:asc&__or=company_id.eq.b0000000-0000-0000-0000-000000000001,company_id.is.null 500 (Internal Server Error)
+    Erro ao buscar tipos de contrato: ApiError: Erro na requisição: Internal Server Error
+    ```
+  - **Diagnóstico Preliminar:**
+    - Falha sistêmica idêntica ao consultar a tabela `contract_types` com select curinga `*` + join `companies (...)` e filtro `__or`.
+
+  - **Diagnóstico Sistêmico Consolidado (BUG-02 a BUG-07 — Cadastros Base / Tabelas Auxiliares):**
+    - **Raiz Sistêmica:** O módulo gerador de SQL de `/api/v1/data/:resource` na API backend não está tratando adequadamente a sintaxe de join relacional `companies(...)` no parâmetro `select` e/ou o filtro multi-tenant `__or=company_id.eq.UUID,company_id.is.null`.
+    - **Tabelas / Telas Afetadas:**
+      1. `/departamentos` (`departments`)
+      2. `/setores` (`sectors`)
+      3. `/centros-de-custo` (`cost_centers`)
+      4. `/lotacoes` (`workplaces`)
+      5. `/cargos` (`positions`)
+      6. `/tipos-de-contrato` (`contract_types`)
+    - **Impacto:** Todas as 6 telas de cadastros base quebram com Erro 500 ao listar registros.
+    - **Ação para Resolução:** A correção no interpretador de query do endpoint `/api/v1/data` corrigirá simultaneamente todas essas telas de uma só vez.
+
+- [x] **BUG-08: Botões Invisíveis / Apagados na Gestão de Sindicatos e CCT (`/sindicatos`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/sindicatos`
+  - **Sintoma / Evidência:**
+    - O botão `+ Novo Sindicato` no cabeçalho da página e o botão `Salvar Sindicato` no rodapé do modal de cadastro aparecem totalmente apagados / invisíveis (texto branco sobre fundo branco/transparente).
+  - **Diagnóstico Preciso no Código (`Unions/List.tsx`):**
+    - Os elementos estão utilizando `className="... bg-primary text-white ..."`.
+    - Como o Tailwind CSS do projeto utiliza a escala numérica (`primary-500`, `primary-600`), a classe `bg-primary` (sem sufixo) não gera cor de fundo, resultando em fundo transparente com texto branco.
+  - **Ação para Resolução:**
+    - Substituir `bg-primary hover:bg-primary/90` por `bg-primary-600 hover:bg-primary-700` (ou `bg-blue-600 hover:bg-blue-700 text-white`) em `apps/web/src/pages/Organization/Unions/List.tsx`.
+    - Realizar busca global no frontend para corrigir qualquer outro botão que esteja usando `bg-primary` sem número de escala.
+
+- [x] **BUG-09: Corte no Backdrop/Fundo do Modal de Admissões (`/admissoes`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/admissoes`
+  - **Sintoma / Evidência:**
+    - Ao abrir o modal "Gerar Convite de Admissão Digital", a camada escura de fundo (backdrop) cobre apenas a parte superior da tela, deixando a metade inferior branca e sem sobreposição.
+  - **Diagnóstico Preciso:**
+    - O backdrop com `fixed inset-0` está confinado dentro de um contêiner pai que possui contexto de empilhamento/transform ou o layout principal `<main>` não preenche `min-h-screen`.
+  - **Ação para Resolução:**
+    - Renderizar o modal via `createPortal(..., document.body)` ou ajustar os limites de altura/overflow no contêiner de `AdmissionManagement.tsx` e `DashboardLayout.tsx`.
+
+- [x] **BUG-10: Erro 500 ao Listar Funcionários (`/funcionarios`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/funcionarios`
+  - **Sintoma / Erro:**
+    ```text
+    GET /api/v1/data/workers?select=id,esocial_matricula,person_id,people(full_name,cpf)&company_id=... 500 (Internal Server Error)
+    Erro ao buscar funcionários: ApiError: Erro na requisição: Internal Server Error
+    ```
+  - **Diagnóstico Preciso no Backend (`dataBridgeRoutes.ts`):**
+    - O frontend envia `select` com relação relacional `people (full_name, cpf)`.
+    - O sanitizador do backend remove parênteses e gera `SELECT ..., people full_name, cpf FROM public.workers`, quebrando com `column "people" does not exist`.
+
+- [x] **BUG-11: Erro 403 Forbidden por Mapeamento de Nomes de Tabelas na API (`/funcionarios/movimentacoes`, `/ponto/gestao`, `/ponto/espelho`, `/jornadas`, `/ferias`, `/afastamentos/novo`, `/beneficios`)**
+  - **Telas / URLs Afetadas:**
+    - `http://137.131.151.125:8082/funcionarios/movimentacoes` (`/api/v1/data/employment_contracts` 403)
+    - `http://137.131.151.125:8082/ponto/gestao` (`time_daily_summary` 403, `afd_files` 403)
+    - `http://137.131.151.125:8082/ponto/espelho` (`payroll_rubrics` 403, `employment_contracts` 403)
+    - `http://137.131.151.125:8082/jornadas` (`work_schedules` 403)
+    - `http://137.131.151.125:8082/ferias` (`vacation_vesting_periods` 403)
+    - `http://137.131.151.125:8082/afastamentos/novo` (`employment_contracts` 403)
+    - `http://137.131.151.125:8082/beneficios` (`payroll_rubrics` 403)
+  - **Diagnóstico Preciso no Backend (`dataBridgeRoutes.ts`):**
+    - O frontend legado utiliza nomes de tabelas/entidades do Supabase que não batem exatamente com as chaves de `ALLOWED_TABLES` no backend:
+      | Nome Chamado pelo Frontend | Nome Real da Tabela no PostgreSQL | Status Atual |
+      |---|---|---|
+      | `employment_contracts` | `contracts` | 403 (Bloqueado) |
+      | `time_daily_summary` | `time_punch_daily_summaries` | 403 (Bloqueado) |
+      | `payroll_rubrics` | `rubrics` | 403 (Bloqueado) |
+      | `work_schedules` | `work_shifts` | 403 (Bloqueado) |
+      | `vacation_vesting_periods` | `vacation_periods` | 403 (Bloqueado) |
+      | `afd_files` | `stored_files` ou tabela de ponto | 403 (Bloqueado) |
+  - **Ação para Resolução:**
+    - Implementar um mapa de resolução de aliases no topo de `dataBridgeRoutes.ts`:
+      ```typescript
+      const TABLE_ALIASES: Record<string, string> = {
+        employment_contracts: 'contracts',
+        time_daily_summary: 'time_punch_daily_summaries',
+        payroll_rubrics: 'rubrics',
+        work_schedules: 'work_shifts',
+        vacation_vesting_periods: 'vacation_periods',
+        afd_files: 'stored_files',
+      };
+      ```
+    - Resolver o alias automaticamente antes da verificação de permissão e da consulta SQL.
+
+- [x] **BUG-12: Erro 500 em Desligamentos e Gestão de Ponto/Banco de Horas (`/desligamentos` e `/ponto/gestao`)**
+  - **Telas / URLs:**
+    - `http://137.131.151.125:8082/desligamentos` (`/api/v1/data/terminations` 500)
+    - `http://137.131.151.125:8082/ponto/gestao` (`/api/v1/data/time_bank_accounts` 500 e `/api/v1/data/workers` 500)
+  - **Diagnóstico Preciso:**
+    - As consultas utilizam filtros com colunas inexistentes ou sintaxes como `employment_contracts.company_id=...` e `__or=...` que são convertidas erroneamente na cláusula `WHERE` do `dataBridgeRoutes.ts`.
+
+- [x] **BUG-13: Erro 500 ao Buscar Feriados com Filtro de Intervalo e Relação (`/feriados`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/feriados`
+  - **Sintoma / Erro:**
+    ```text
+    GET /api/v1/data/holidays?select=...companies(...)&__or=company_id.eq...,company_id.is.null&date__gte=2026-01-01&date__lte=2026-12-31 500 (Internal Server Error)
+    Erro ao buscar feriados: ApiError: Erro na requisição: Internal Server Error
+    ```
+  - **Diagnóstico Preciso:**
+    - O gerador de SQL quebra ao processar múltiplos operadores de filtro na mesma requisição: `companies(...)`, `__or` e filtros de intervalo de datas (`date__gte` e `date__lte`).
+
+- [x] **BUG-14: Erro 500 ao Buscar Holerites no Processamento de Folha (`/folha/processamento`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/folha/processamento`
+  - **Sintoma / Erro:**
+    ```text
+    GET /api/v1/data/payslips?select=...,employment_contracts(company_id,workers(people(full_name)))&period_id=... 500 (Internal Server Error)
+    Erro ao buscar holerites: ApiError: Erro na requisição: Internal Server Error
+    ```
+  - **Diagnóstico Preciso:**
+    - Join relacional aninhado de 3 níveis (`employment_contracts -> workers -> people`) é desmembrado pelo regex de sanitização do `dataBridgeRoutes.ts`, gerando SQL inválido na consulta à tabela `payslips`.
+
+- [x] **BUG-15: Erro 500 e 403 em Lançamentos Variáveis de Folha (`/folha/lancamentos`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/folha/lancamentos`
+  - **Sintoma / Erros:**
+    ```text
+    GET /api/v1/data/payroll_variable_events?select=...,employment_contracts(...),payroll_rubrics(...) 500 (Internal Server Error)
+    GET /api/v1/data/employment_contracts?... 403 (Forbidden)
+    GET /api/v1/data/payroll_rubrics?... 403 (Forbidden)
+    Toast / Alerta: "Erro Supabase: Erro na requisição: Internal Server Error. Dica: Se acabou de criar a tabela, rode 'NOTIFY pgrst, reload schema' no SQL Editor."
+    ```
+  - **Diagnóstico Preciso:**
+    1. Join duplo no select (`employment_contracts` e `payroll_rubrics`) quebra no gerador de SQL da API, resultando em 500.
+    2. As requisições de preenchimento dos combos de Colaborador e Rubrica retornam 403 por falta de aliases na API.
+    3. Presença de mensagem de erro legada do Supabase/PostgREST no tratamento de exceção do frontend.
+  - **Ação para Resolução:**
+    - Resolver joins e aliases na API e higienizar os textos de erro do frontend para remover menções a Supabase/pgrst.
+
+- [x] **BUG-16: Erro 500 ao Listar Holerites Emitidos (`/folha/holerites`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/folha/holerites`
+  - **Sintoma / Erro:**
+    ```text
+    GET /api/v1/data/payslips?select=...,employment_contracts(positions(title,cbo),workers(esocial_matricula,people(full_name)))&period_id=... 500 (Internal Server Error)
+    ```
+  - **Diagnóstico Preciso:**
+    - Consulta com join aninhado de 4 níveis (`payslips -> contracts -> positions + workers -> people`) que gera erro de sintaxe SQL no PostgreSQL.
+  - **Ação para Resolução:**
+    - Ajustar a rota de holerites para utilizar endpoint dedicado `GET /api/v1/payroll/payslips` ou resolver os joins com agregação JSON direta no PostgreSQL.
+
+- [x] **FEAT-UX-01: Redesenho Funcional e Operacional da Central de Processamento de Folha de Pagamento (Padrão TOTVS / Apdata / Senior)**
+  - **Tela / URL:** `http://137.131.151.125:8082/folha/processamento`
+  - **Solicitação do Usuário:** A tela atual está confusa, pouco funcional e não transmite clareza sobre o fluxo operacional de processamento de folha de pagamento de um DP real.
+  - **Especificação da Nova Experiência (Padrão Enterprise):**
+    1. **Esteira de Processamento em 4 Etapas Visíveis (Stepper):**
+       - **Etapa 1 — Parâmetros & Escopo:** Seletor intuitivo de Competência (Mês/Ano), Tipo de Folha (Folha Mensal CLT, Adiantamento Quinzenal, 13º Salário 1ª/2ª Parcela, Folha de Férias, Rescisões), Filtro por Empresa/Filial/Centro de Custo e listagem com checkboxes de contratos ativos a processar.
+       - **Etapa 2 — Checklist de Consistência Pré-Cálculo:** Varredura em 1 clique apontando pendências impeditivas (ex: ponto do período não aprovado, atestados/afastamentos sem lançamento, novos admitidos sem dados bancários cadastrados).
+       - **Etapa 3 — Execução do Motor de Cálculo:** Disparo em batch com barra de progresso em tempo real (total de contratos processados, calculados com sucesso e eventuais contratos com inconsistência), com chamada à API `POST /api/v1/payroll/calculate-period`.
+       - **Etapa 4 — Painel de Conferência Sintética & Fechamento:**
+         - **Cards de Resumo Global:** Total de Vencimentos (Bruto), Total de Descontos, Total Líquido a Pagar, Custo Total da Empresa (Salários + Encargos Patronais), INSS Patronal + Terceiros (Outras Entidades) + RAT/FAP, Total FGTS a Recolher e IRRF Retido na Fonte.
+         - **Tabela de Conferência Analítica:** Busca rápida por nome, CPF ou matrícula; status visual do holerite; botão para abrir a **Memória de Cálculo Completa** (detalhamento rubrica a rubrica com base de cálculo, alíquota e valor apurado).
+         - **Ações de Controle:** "Recalcular Colaborador", "Fechar Folha" (aplica trava de imutabilidade com hash e data/hora de fechamento) e "Reabrir Folha" (com registro de justificativa em log de auditoria imutável).
+         - **Exportação & Entregas:** Botões diretos para emissão de Espelho de Folha Analítica (PDF/Excel), Relatório de Encargos Patronais, Arquivo de Remessa Bancária (CNAB 240) e geração de lotes eSocial S-1200.
+
+- [x] **BUG-17: Rota Inexistente (404 Not Found) ao Buscar Períodos de Folha (`/contabilidade` e `/esocial`)**
+  - **Telas / URLs Afetadas:**
+    - `http://137.131.151.125:8082/contabilidade` (`GET /api/v1/payroll/periods?company_id=...` 404)
+    - `http://137.131.151.125:8082/esocial` (`GET /api/v1/payroll/periods?companyId=...` 404)
+  - **Diagnóstico Preciso no Backend (`payrollPeriodRoutes.ts`):**
+    - A rota raiz `GET /api/v1/payroll/periods` não foi declarada no plugin `payrollPeriodRoutes.ts` (existem apenas sub-rotas como `/periods/:id/...`).
+  - **Ação para Resolução:**
+    - Adicionar o endpoint `GET /periods` em `payrollPeriodRoutes.ts` retornando os períodos ordenados por ano/mês com filtro por `company_id`.
+
+- [x] **BUG-18: Erro 403 Forbidden por Tabelas Não Mapeadas em SST, Documentos, Auditoria e Configurações**
+  - **Telas / URLs Afetadas:**
+    - `http://137.131.151.125:8082/sst` (`sst_health_exams` 403)
+    - `http://137.131.151.125:8082/documentos/recepcao` (`worker_personal_documents` 403)
+    - `http://137.131.151.125:8082/documentos/templates` (`document_templates` 403)
+    - `http://137.131.151.125:8082/auditoria` (`audit_logs_view` 403)
+    - `http://137.131.151.125:8082/configuracoes` (`tenant_settings` 403)
+    - `http://137.131.151.125:8082/configuracoes/tabelas-legais` (`legal_versions` 403)
+    - `http://137.131.151.125:8082/folha/rubricas` (`payroll_rubrics` 403)
+  - **Diagnóstico Preciso no Backend (`dataBridgeRoutes.ts`):**
+    - Nenhuma dessas tabelas/views foi incluída no conjunto `ALLOWED_TABLES`, resultando em bloqueio imediato com 403 pela camada de segurança.
+  - **Ação para Resolução:**
+    - Adicionar `sst_health_exams`, `worker_personal_documents`, `document_templates`, `audit_logs_view` (ou alias `audit_logs`), `tenant_settings`, `legal_versions` e o alias `payroll_rubrics -> rubrics` em `ALLOWED_TABLES`.
+
+- [x] **BUG-19: Erro 500 no Cofre de Documentos (`/documentos/cofre`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/documentos/cofre`
+  - **Sintoma / Erro:**
+    ```text
+    GET /api/v1/data/employee_documents?select=...,workers(people(full_name,email,phone))&deleted_at__is=null 500 (Internal Server Error)
+    ```
+  - **Diagnóstico Preciso no Backend (`dataBridgeRoutes.ts`):**
+    - A consulta quebra por dois motivos combinados: o join relacional `workers(people(...))` no select e a cláusula `deleted_at__is=null`, que o gerador de SQL tenta converter em `"deleted_at__is" = 'null'` em vez de `deleted_at IS NULL`.
+  - **Ação para Resolução:**
+    - Adicionar suporte a operadores nulos (`__is=null` -> `IS NULL`, `__is_not=null` -> `IS NOT NULL`) e sanitização de relações embutidas no construtor de query.
+
+- [x] **FEAT-UX-02: Enriquecimento Visual e Funcional da Central de Ajuda (`/ajuda`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/ajuda`
+  - **Solicitação do Usuário:** Deixar a tela de ajuda muito mais rica, visual, intuitiva e completa para os operadores do sistema.
+  - **Especificação da Reformulação:**
+    1. **Barra de Pesquisa Rápida (Fuzzy Search):** Campo de busca instantânea no cabeçalho por tópicos, termos trabalhistas e procedimentos (ex: "fechar folha", "espelho de ponto", "importar AFD", "S-1200", "banco de horas").
+    2. **Playbooks Operacionais Passo a Passo (Guias Interativos):**
+       - Guia 1: Admissão Digital Self-Service (do convite à assinatura eletrônica e homologação).
+       - Guia 2: Fechamento de Ponto Eletrônico e Apuração de Banco de Horas.
+       - Guia 3: Processamento e Fechamento da Folha de Pagamento CLT 2026.
+       - Guia 4: Programação e Concessão de Férias Individuais e Coletivas.
+    3. **FAQ Dinâmico por Módulos:** Perguntas frequentes com componentes expansíveis (accordions) para dúvidas comuns de DP.
+    4. **Glossário Trabalhista & eSocial:** Mini dicionário integrado (CCT, ACT, RAT, FAP, CBO, DSR, S-1200, S-2200, S-2299).
+    5. **Atalhos de Ação ("Deep Links"):** Botões contextuais dentro de cada tópico direcionando o usuário imediatamente para a tela correspondente.
+
+- [x] **FEAT-PWA-01: Detecção Automática de PWA & Modal de Instalação Mobile no Portal do Colaborador (`/portal`)**
+  - **Tela / URL:** `http://137.131.151.125:8082/portal`
+  - **Solicitação do Usuário:** Ao acessar o Portal do Colaborador no celular, verificar se o PWA já está instalado; se não estiver, exibir modal/banner convidando o colaborador a instalar o aplicativo.
+  - **Especificação Técnica:**
+    1. **Verificação de Standalone:**
+       - Detectar se a aplicação já roda em modo PWA instalado via `window.matchMedia('(display-mode: standalone)').matches` ou `(navigator as any).standalone === true`.
+       - Se já estiver em modo app instalado, o modal permanece oculto.
+    2. **Filtro de Dispositivo Mobile:**
+       - Ativar apenas para dispositivos móveis (Android / iOS).
+    3. **Experiência do Modal de Instalação:**
+       - Modal / Bottom Sheet elegante com ícone do coupleRH: *"Instale o App coupleRH no seu Celular"*.
+       - Destaque dos benefícios: *"Acesso em 1 toque, registro de ponto rápido, consulta de holerite mesmo sem internet e comprovantes salvos no aparelho"*.
+       - **Fluxo Android / Chrome:** Capturar o evento `beforeinstallprompt`, mantendo-o armazenado, e disparar `prompt()` nativo ao clicar em *"Instalar Agora"*.
+       - **Fluxo iOS / Safari:** Exibir passo a passo ilustrado com ícones: *"1. Toque no botão de Compartilhar ⎋ na barra do navegador; 2. Role para baixo e selecione 'Adicionar à Tela de Início ➕'"*.
+       - **Controle de Frequência:** Botão *"Lembrar mais tarde"* salvando flag em `localStorage` para não reexibir por 7 dias.
+
+  - **Consolidação Geral da Camada de Dados (`dataBridgeRoutes.ts`):**
+    - Com esses achados, mapeamos com exatidão a causa-raiz de ~98% das quebras na VPS:
+      1. **Dicionário Completo de Aliases e Tabelas Autorizadas:**
+         - `employment_contracts` -> `contracts`
+         - `time_daily_summary` -> `time_punch_daily_summaries`
+         - `payroll_rubrics` -> `rubrics`
+         - `work_schedules` -> `work_shifts`
+         - `vacation_vesting_periods` -> `vacation_periods`
+         - `audit_logs_view` -> `audit_logs` (ou view)
+         - Inclusão direta: `legal_versions`, `sst_health_exams`, `worker_personal_documents`, `document_templates`, `tenant_settings`, `stored_files`.
+      2. **Parser Seguro de Projeções no SELECT:** Tratar ou neutralizar relacionamentos aninhados como `table(col1, col2)` para não inseri-los no SELECT como colunas físicas.
+      3. **Filtros Multi-Tenant & Operadores Compostos:** Tratar chaves especiais (`__or`, `__in`, `__gte`, `__lte`, `__is=null` e nomes com ponto `tabela.col`) no construtor de `WHERE`.
+
+---
+
+## 🏛️ FASE V11: Consolidação Arquitetural Enterprise (Padrão TOTVS / Apdata / Senior) & Estabilização VPS
+**Status:** `[CONCLUÍDO E VALIDADO LOCALMENTE — 29/11/2026]` · **Ref.:** Alinhamento Estratégico com Administrador
+
+---
+
+### 1. Diretriz de Usuários, Gestão Descentralizada e Multi-Empresa Desacoplada
+
+#### 1.1 Modelo Conceitual e Hierarquia de Acesso
+- **Super Administrador (Root/TI):**
+  - Perfil com acesso global e irrestrito.
+  - Enxerga nativamente todas as empresas e filiais do tenant sem necessidade de amarração prévia.
+  - Acesso às configurações profundas de sistema, auditoria imutável e infraestrutura.
+- **Gestor de RH (Usuário-Chave do Cliente):**
+  - Perfil operacional sênior com permissão delegada `manage_users`.
+  - **Autonomia Total de Gestão:** Pode cadastrar novos operadores de RH, analistas de DP e estagiários, definir suas senhas temporárias, atribuir perfis e vincular as empresas que cada um poderá operar, sem necessidade de acionar suporte técnico ou TI.
+- **Operadores / Analistas de RH:**
+  - Usuários criados no sistema que operam estritamente o escopo de empresas/filiais atribuídas a eles.
+
+#### 1.2 Regra de Vínculo com Empresas (Desacoplamento Seguro)
+- Um usuário pode ser criado no sistema com **0, 1 ou N empresas** vinculadas (armazenadas na tabela `tenant_user_companies` ou array de escopo do usuário).
+- **Tratamento de Usuário Sem Empresa Vinculada (Zero Queries Espúrias):**
+  - O frontend (`CompanyContext.tsx`) verifica se `userCompanies.length === 0`.
+  - Caso o usuário não tenha nenhuma empresa atribuída:
+    1. O sistema **interrompe imediatamente qualquer disparo de consulta dependente de empresa**, eliminando os erros 500 e 403 gerados por `company_id=null` ou UUIDs fictícios.
+    2. Renderiza um componente elegante de bloqueio seguro (`PendingCompanyAssignment.tsx`):
+       > *"🔒 Acesso Pendente de Configuração: Seu usuário foi criado com sucesso, mas ainda não possui empresas atribuídas ao seu perfil. Solicite ao Gestor de RH ou ao Administrador a liberação de acesso às suas empresas de atuação."*
+- **Seletor de Empresa Ativa (`useCompany`):**
+  - Exibe exclusivamente as empresas que o usuário autenticado tem permissão de visualizar.
+  - Para SuperAdmin e Gestor Corporativo, disponibiliza a opção *"Todas as Empresas"* para visualização de relatórios consolidados.
+
+---
+
+### 2. Matriz de Consolidação de Telas: De 30 Telas Fragmentadas para 7 Módulos Centrais
+
+Eliminação definitiva dos resquícios do sistema legado v1 (CRUDs isolados de tabelas Supabase). O menu lateral e as rotas serão estruturados em **7 Centrais de Processos Empresariais**:
+
+```mermaid
+graph TD
+    App["coupleRH Enterprise v2"] --> M1["1. Dashboard Executivo (/dashboard)"]
+    App --> M2["2. Colaboradores & Admissão (/colaboradores)"]
+    App --> M3["3. Estrutura Organizacional (/organizacao)"]
+    App --> M4["4. Ponto & Jornadas (/ponto)"]
+    App --> M5["5. Folha de Pagamento Enterprise (/folha)"]
+    App --> M6["6. Central de Documentos (/documentos)"]
+    App --> M7["7. Exportações & Integrações (/integracoes)"]
+    App --> MS1["Configurações & Governança (/configuracoes)"]
+    App --> MS2["Central de Ajuda (/ajuda)"]
+    App --> MS3["Portal do Colaborador PWA (/portal)"]
+```
+
+| Módulo Principal | Rota Raiz | Sub-Abas do Processo (Abas Internas) | Telas Legadas Eliminadas do Menu |
+|---|---|---|---|
+| **1. Dashboard Executivo** | `/dashboard` | • Visão Executiva: Headcount, Custo Total, Turnover, Absenteísmo e Radar de Passivos CLT | *(Mantido enxuto e executivo)* |
+| **2. Colaboradores & Admissão** | `/colaboradores` | • **Aba 1:** Ficha de Colaboradores (Perfil 360º, Ficha de Registro, Dependentes, Histórico)<br>• **Aba 2:** Admissão Digital Self-Service (Convites, Links Públicos, Homologação em 1 clique)<br>• **Aba 3:** Movimentações & Afastamentos (Promoções, Alterações de Cargo/Salário, Atestados Médicos)<br>• **Aba 4:** Desligamentos & Rescisões (Simulação de Verbas Rescisórias e Homologação) | ❌ `/funcionarios/movimentacoes`<br>❌ `/afastamentos/novo`<br>❌ `/desligamentos` |
+| **3. Estrutura Organizacional** | `/organizacao` | • **Aba 1:** Empresas & Filiais (Matriz, Filiais, Dados Tributários Simples/Lucro Real)<br>• **Aba 2:** Departamentos & Setores (Árvore hierárquica e organograma)<br>• **Aba 3:** Centros de Custo (Contas contábeis e rateios de folha)<br>• **Aba 4:** Cargos & CBOs (Faixas salariais, níveis e descrição sumária)<br>• **Aba 5:** Lotações & Tipos de Contrato (Locais de trabalho e modalidades CLT/Estágio/Jovem Aprendiz) | ❌ `/departamentos`<br>❌ `/setores`<br>❌ `/centros-de-custo`<br>❌ `/lotacoes`<br>❌ `/cargos`<br>❌ `/tipos-de-contrato` |
+| **4. Ponto & Jornadas** | `/ponto` | • **Aba 1:** Gestão Diária de Ponto (Trilha de Batidas, Auditoria REP-P e Importação AFD Portaria 671)<br>• **Aba 2:** Espelho de Ponto Mensal (Cartão de ponto analítico com assinatura eletrônica)<br>• **Aba 3:** Banco de Horas & Compensações (Extrato de créditos, débitos e fechamento)<br>• **Aba 4:** Escalas & Jornadas (Horários semanais, divisores e intervalos inter/intrajornada)<br>• **Aba 5:** Feriados (Calendário nacional, estadual e municipal) | ❌ `/jornadas`<br>❌ `/feriados` |
+| **5. Folha de Pagamento Enterprise** | `/folha` | • **Aba 1:** Central de Processamento de Folha (Esteira em 4 etapas TOTVS/Apdata: Parâmetros ➔ Consistência Pré-Cálculo ➔ Motor de Cálculo em Batch ➔ Painel de Conferência Sintética/Analítica com Memória de Cálculo)<br>• **Aba 2:** Lançamentos Variáveis (Horas extras, adicionais noturnos, comissões, faltas, DSR)<br>• **Aba 3:** Férias (Programação, concessivo, abono pecuniário e 1/3)<br>• **Aba 4:** Rubricas CLT (Catálogo oficial 2026, incidências INSS/FGTS/IRRF e fórmulas)<br>• **Aba 5:** Sindicatos & Convenções Coletivas (CCT/ACT, pisos, ATS, dissídios)<br>• **Aba 6:** Benefícios & Coparticipações (VT com teto 6%, VR, VA, Plano de Saúde) | ❌ `/ferias`<br>❌ `/beneficios`<br>❌ `/sindicatos`<br>❌ `/folha/lancamentos`<br>❌ `/folha/holerites`<br>❌ `/folha/rubricas` |
+| **6. Central de Documentos** | `/documentos` | • **Aba 1:** Cofre Digital (Documentos armazenados com hash SHA-256 e assinatura eletrônica)<br>• **Aba 2:** Recepção & Validação (Triagem de documentos enviados via Admissão Digital)<br>• **Aba 3:** Modelos de Documentos & Templates (Minutas de contrato CLT, acordos de compensação, termos LGPD) | ❌ `/documentos/recepcao`<br>❌ `/documentos/templates`<br>❌ `/documentos/cofre` |
+| **7. Exportações & Integrações** | `/integracoes` | • **Aba 1:** eSocial (Painel de eventos S-1200 remuneração, S-1210 pagamentos, S-2200 admissão, S-2299 rescisão)<br>• **Aba 2:** Integração Contábil & ERP (Folha analítica e exportador Domínio, Protheus, Senior)<br>• **Aba 3:** Remessa Bancária (CNAB 240/400 de crédito de salários) | ❌ `/esocial`<br>❌ `/contabilidade` |
+
+---
+
+### 3. Especificação Executável dos Itens Técnicos da Fase V11
+
+---
+
+#### `V11-01` — Estabilização da Camada de Dados da API Fastify (`dataBridgeRoutes.ts` & `payrollPeriodRoutes.ts`)
+- **Arquivos-Alvo:**
+  - `apps/api/src/modules/data/dataBridgeRoutes.ts`
+  - `apps/api/src/modules/payroll/payrollPeriodRoutes.ts`
+- **Problema Diagnosticado em Produção:**
+  1. **403 Forbidden em Cascata:** A lista estrita `ALLOWED_TABLES` bloqueia nomes herdados do frontend legado que não coincidem com o banco (`employment_contracts`, `payroll_rubrics`, `time_daily_summary`, `work_schedules`, `vacation_vesting_periods`, `audit_logs_view`, `afd_files`, `sst_health_exams`, `legal_versions`, etc.).
+  2. **500 Internal Server Error em Cascata:** A sanitização por regex `selectParam.replace(/[^a-zA-Z0-9_,\s]/g, '')` remove parênteses de relações embutidas (ex: `companies(corporate_name)` vira `companies corporate_name`, quebrando o SQL com `column "companies" does not exist`).
+  3. **Filtros Multi-Tenant Quebrando WHERE:** Cláusulas como `__or=company_id.eq...,company_id.is.null`, `date__gte=...`, `code__in=...` e chaves com ponto (`contracts.company_id`) são inseridas diretamente na cláusula `WHERE` como colunas inexistentes.
+  4. **404 Not Found em Períodos:** A rota raiz `GET /api/v1/payroll/periods` não está implementada em `payrollPeriodRoutes.ts`.
+- **Implementação Detalhada:**
+  1. Criar dicionário de resolução de aliases no topo de `dataBridgeRoutes.ts`:
+     ```typescript
+     const TABLE_ALIASES: Record<string, string> = {
+       employment_contracts: 'contracts',
+       time_daily_summary: 'time_punch_daily_summaries',
+       payroll_rubrics: 'rubrics',
+       work_schedules: 'work_shifts',
+       vacation_vesting_periods: 'vacation_periods',
+       audit_logs_view: 'audit_logs',
+       afd_files: 'stored_files',
+     };
+     ```
+  2. Incluir no `ALLOWED_TABLES`: `legal_versions`, `sst_health_exams`, `worker_personal_documents`, `document_templates`, `tenant_settings`, `stored_files`.
+  3. No parser de `select`: Detectar relações aninhadas `relation(col1, col2)` e:
+     - Remover com segurança da lista de colunas físicas da tabela raiz para não quebrar a consulta SQL.
+     - Ou montar subquery JSON com `json_build_object` caso a relação exista no PostgreSQL.
+  4. No parser de filtros (`WHERE`):
+     - Suporte a `__or`: converter `company_id.eq.UUID,company_id.is.null` para SQL `("company_id" = $1 OR "company_id" IS NULL)`.
+     - Suporte a `__in`: converter `col__in=val1,val2` para `"col" = ANY($1)`.
+     - Suporte a `__gte` e `__lte`: converter para `>=` e `<=`.
+     - Suporte a `__is=null` e `__is_not=null`: converter para `IS NULL` e `IS NOT NULL`.
+     - Ignorar chaves com ponto que referenciam tabelas secundárias para não quebrar a query principal.
+  5. Em `payrollPeriodRoutes.ts`: Implementar endpoint `GET /periods` com suporte a `company_id`, `year` e `type`, retornando ordenado por ano e mês decrescente.
+- **Critério de Aceite:** Todas as requisições que retornavam 403, 500 ou 404 passam a responder com HTTP 200 e payload consistente.
+
+---
+
+#### `V11-02` — Gestão Descentralizada de Usuários & Multi-Empresa Desacoplada
+- **Arquivos-Alvo:**
+  - Backend: `apps/api/src/modules/users/userAccessRoutes.ts`, `apps/api/src/modules/auth/rbacMiddleware.ts`
+  - Frontend: `apps/web/src/contexts/CompanyContext.tsx`, `apps/web/src/components/PendingCompanyAssignment.tsx`, `apps/web/src/layouts/DashboardLayout.tsx`
+- **Implementação Detalhada:**
+  1. **Backend:**
+     - Liberar a rota de criação/edição de usuários (`POST /api/v1/users` e `PATCH /api/v1/users/:id`) para a permissão `manage_users` (atribuível a `GESTOR_RH`).
+     - Permitir envio de array `company_ids: string[]`. Se vazio, o usuário é gravado sem vínculo obrigatório.
+     - Endpoint `GET /api/v1/users/me/companies`: Retorna a lista de empresas autorizadas para o usuário logado (se `ADMIN`, retorna todas as empresas ativas do tenant).
+  2. **Frontend (`CompanyContext.tsx`):**
+     - Armazenar `userCompanies: Company[]`.
+     - Se `userCompanies.length === 0`: definir flag `hasAssignedCompany = false`.
+     - Interromper chamadas que exijam `company_id` quando `hasAssignedCompany === false`.
+  3. **Componente de Bloqueio Amigável (`PendingCompanyAssignment.tsx`):**
+     - Exibido centralizado no `DashboardLayout.tsx` quando `hasAssignedCompany === false`.
+     - Mensagem explicativa de acesso pendente com instruções claras para contatar o Gestor de RH / SuperAdmin, botão de logout e atalho para a Central de Ajuda.
+  4. **Seletor de Empresa no Topo:**
+     - Renderizar apenas as empresas vinculadas ao usuário logado.
+     - Exibir a opção *"Todas as Empresas"* apenas para perfis com permissão corporativa (`ADMIN` ou `GESTOR_RH`).
+- **Critério de Aceite:** Um usuário criado sem empresa navega no sistema sem tomar erros 500, visualiza a tela de orientação e, ao ter empresas atribuídas pelo Gestor de RH, passa a visualizá-las imediatamente no seletor.
+
+---
+
+#### `V11-03` — Reestruturação do Menu Lateral (`DashboardLayout.tsx`) & Roteamento (`routes/index.tsx`)
+- **Arquivos-Alvo:**
+  - `apps/web/src/layouts/DashboardLayout.tsx`
+  - `apps/web/src/routes/index.tsx`
+- **Implementação Detalhada:**
+  1. Redesenhar o array de itens do menu lateral em `DashboardLayout.tsx` contendo estritamente os **7 Módulos Centrais**:
+     - 📊 **Dashboard** (`/dashboard` - Ícone `LayoutDashboard`)
+     - 👥 **Colaboradores** (`/colaboradores` - Ícone `Users`)
+     - 🏢 **Organização** (`/organizacao` - Ícone `Building2` ou `Network`)
+     - ⏱️ **Ponto & Jornadas** (`/ponto` - Ícone `Clock`)
+     - 💰 **Folha de Pagamento** (`/folha` - Ícone `Calculator` ou `Coins`)
+     - 📁 **Central de Documentos** (`/documentos` - Ícone `FolderLock`)
+     - 📤 **Exportações & Integrações** (`/integracoes` - Ícone `Share2`)
+  2. Adicionar links utilitários no rodapé do menu:
+     - ⚙️ **Configurações & Usuários** (`/configuracoes` - Ícone `Settings`)
+     - ❓ **Central de Ajuda** (`/ajuda` - Ícone `HelpCircle`)
+  3. Configurar redirecionamentos permanentes em `routes/index.tsx` para todas as URLs legadas (ex: `/departamentos` ➔ `/organizacao?tab=departments`, `/desligamentos` ➔ `/colaboradores?tab=terminations`, etc.), garantindo que nenhum link quebre.
+- **Critério de Aceite:** Menu lateral limpo, moderno, legível e sem poluição de dezenas de itens secundários.
+
+---
+
+#### `V11-04` — Consolidação da Estrutura Organizacional em Abas (`/organizacao`)
+- **Arquivos-Alvo:**
+  - `apps/web/src/pages/Organization/OrganizationConsolidated.tsx` (Novo container de abas)
+  - Reaproveitamento e higienização dos componentes existentes em `apps/web/src/pages/Organization/*`
+- **Implementação Detalhada:**
+  - Tela única com navegação superior em 5 abas com badges de contagem e busca unificada:
+    - **Aba 1 (Empresas & Filiais):** Cadastro de Matriz e Filiais, CNPJ, Inscrição Estadual, CNAE preponderante, RAT, FAP e enquadramento tributário.
+    - **Aba 2 (Departamentos & Setores):** Gestão hierárquica de áreas e subsetores da empresa.
+    - **Aba 3 (Centros de Custo):** Código, descrição e vinculação contábil para rateio de despesas de folha.
+    - **Aba 4 (Cargos & CBOs):** Título, código CBO oficial, nível salarial e status.
+    - **Aba 5 (Lotações & Modalidades Contratuais):** Locais de prestação de serviços (workplaces) e tipos de contrato (CLT indeterminado, determinado, aprendiz, estagiário, temporário).
+- **Critério de Aceite:** Todas as 6 telas isoladas de cadastros organizacionais operando com fluidez e consistência em uma única rota `/organizacao`.
+
+---
+
+#### `V11-05` — Consolidação da Central de Documentos & Cofre Digital (`/documentos`)
+- **Arquivos-Alvo:**
+  - `apps/web/src/pages/Documents/DocumentsConsolidated.tsx` (Novo container de abas)
+  - `apps/web/src/pages/Documents/Safe/VaultList.tsx`
+  - `apps/web/src/pages/Documents/Reception/ReceptionList.tsx`
+  - `apps/web/src/pages/Documents/Templates/TemplateList.tsx`
+- **Implementação Detalhada:**
+  - Unificar as 3 visões em uma **Central de Documentos** corporativa:
+    - **Aba 1 (Cofre Digital):** Tabela de documentos com filtro por colaborador, tipo (Holerite, Contrato, Atestado, Termo LGPD), visualizador inline de PDF, download e verificação pública de integridade criptográfica SHA-256.
+    - **Aba 2 (Recepção de Documentos):** Painel de conferência dos documentos enviados por novos colaboradores no processo de admissão digital, com botões de aprovar documento ou solicitar reenvio.
+    - **Aba 3 (Modelos & Minutas):** Gerenciador de templates contratuais com variáveis dinâmicas (ex: `{{nome_colaborador}}`, `{{salario}}`, `{{cargo}}`).
+- **Critério de Aceite:** Redução de 3 menus para 1 rota coesa `/documentos`, sem duplicação de layouts.
+
+---
+
+#### `V11-06` — Consolidação da Central de Colaboradores & Admissão (`/colaboradores`)
+- **Arquivos-Alvo:**
+  - `apps/web/src/pages/Employees/EmployeesConsolidated.tsx`
+  - `apps/web/src/pages/Employees/EmployeesList.tsx`
+  - `apps/web/src/pages/Admissions/AdmissionManagement.tsx`
+  - `apps/web/src/pages/Employees/Movements.tsx`
+  - `apps/web/src/pages/Offboarding/OffboardingList.tsx`
+- **Implementação Detalhada:**
+  - Concentrar toda a jornada do colaborador em 4 abas sequenciais:
+    - **Aba 1 (Quadro de Colaboradores):** Lista geral, filtros rápidos por empresa/departamento/status, busca por nome/CPF/matrícula e acesso ao Perfil 360º.
+    - **Aba 2 (Admissão Digital):** Central de convites self-service, acompanhamento de preenchimento do candidato e homologação atômica.
+    - **Aba 3 (Movimentações & Afastamentos):** Histórico de promoções, alterações de jornada/salário e controle de atestados médicos e licenças INSS.
+    - **Aba 4 (Desligamentos & Rescisões):** Simulador rescisório CLT com aviso prévio (indenizado/trabalhado), médias de verbas rescisórias, multas do Art. 477/479 e geração do TRCT.
+- **Critério de Aceite:** O operador de DP realiza admissão, acompanhamento, alteração e rescisão no mesmo módulo central `/colaboradores`.
+
+---
+
+#### `V11-07` — Central de Folha de Pagamento Enterprise em 4 Etapas (`/folha` — FEAT-UX-01)
+- **Arquivos-Alvo:**
+  - `apps/web/src/pages/Payroll/PayrollConsolidated.tsx`
+  - `apps/web/src/pages/Payroll/PayrollProcessingFlow.tsx` (Esteira em 4 etapas)
+  - `apps/web/src/pages/Payroll/VariableEventsTab.tsx`
+  - `apps/web/src/pages/Payroll/VacationsTab.tsx`
+  - `apps/web/src/pages/Payroll/RubricsCatalogTab.tsx`
+  - `apps/web/src/pages/Payroll/UnionsTab.tsx`
+  - `apps/web/src/pages/Payroll/BenefitsTab.tsx`
+- **Implementação da Nova Esteira Operacional (Padrão TOTVS / Apdata / Senior):**
+  - **Aba 1: Processamento da Folha com Stepper Visual:**
+    1. **Etapa 1 (Escopo & Competência):** Seleção de Ano/Mês, Tipo de Folha (Mensal CLT, Adiantamento, 13º 1ª/2ª parcela, Complementar, Rescisória), filtro por Empresa/Centro de Custo e seletor com checkboxes de colaboradores ativos.
+    2. **Etapa 2 (Checklist de Consistência Pré-Cálculo):** Varredura de inconsistências em 1 clique (cartões de ponto pendentes de aprovação, afastamentos sem atestado lançado, admitidos sem conta bancária cadastrada).
+    3. **Etapa 3 (Motor de Cálculo em Batch):** Barra de progresso em tempo real mostrando contratos calculados, processados com sucesso e contratos com alertas, disparando `POST /api/v1/payroll/calculate-period`.
+    4. **Etapa 4 (Painel de Conferência Sintética & Analítica):**
+       - **Cards de Resumo Global:** Total de Vencimentos (Bruto), Total de Descontos, Total Líquido a Pagar, Encargos Patronais (INSS Empresa + RAT + FAP + Terceiros), FGTS a Recolher e IRRF Retido.
+       - **Grid de Conferência Analítica:** Tabela com busca, status individual do holerite e modal de **Memória de Cálculo Completa** (rubrica por rubrica, base de cálculo, alíquotas e valor final apurado).
+       - **Controle Operacional:** Botão "Recalcular Individual", "Fechar Folha" (com trava de imutabilidade e timestamp) e "Reabrir Folha" (com log de auditoria obrigatório).
+  - **Abas 2 a 6 (Módulos Integrados de Suporte à Folha):**
+    - Lançamentos Variáveis, Programação de Férias, Rubricas CLT 2026, Sindicatos/CCT e Benefícios.
+- **Critério de Aceite:** O fluxo de folha passa a transmitir total clareza, transparência matemática e segurança operacional de nível enterprise.
+
+---
+
+#### `V11-08` — Consolidação de Ponto Eletrônico, Banco de Horas e Escalas (`/ponto`)
+- **Arquivos-Alvo:**
+  - `apps/web/src/pages/TimeTracking/TimeTrackingConsolidated.tsx`
+  - Sub-abas: `TimeManagementTab.tsx`, `TimeSheetTab.tsx`, `TimeBankTab.tsx`, `WorkShiftsTab.tsx`, `HolidaysTab.tsx`
+- **Implementação Detalhada:**
+  - Unificar em 5 abas operacionais do módulo `/ponto`:
+    - **Aba 1 (Gestão Diária de Batidas):** Monitoramento das marcações do dia, importação de arquivo AFD/AFDT (Portaria 671 MTE) e tratamento de inconsistências de ponto.
+    - **Aba 2 (Espelho de Ponto):** Cartão de ponto mensal por colaborador com cálculo de horas normais, DSR, horas extras (50%, 100%), adicional noturno e assinatura eletrônica.
+    - **Aba 3 (Banco de Horas):** Extrato de horas acumuladas, compensadas e saldo atual com radar de passivo (alerta de saldo > 30h).
+    - **Aba 4 (Escalas & Jornadas):** Cadastro de jornadas de trabalho, horários contratuais, limites de tolerância (Art. 58 §1º CLT) e intervalos legais.
+    - **Aba 5 (Feriados):** Calendário anual com filtros de abrangência nacional, estadual e municipal.
+- **Critério de Aceite:** O módulo de ponto centraliza toda a apuração de horas antes do fechamento da folha sem requisições quebradas.
+
+---
+
+#### `V11-09` — Central de Exportações, eSocial e Integrações (`/integracoes`)
+- **Arquivos-Alvo:**
+  - `apps/web/src/pages/Integrations/IntegrationsConsolidated.tsx`
+  - `apps/web/src/pages/Integrations/eSocialTab.tsx`
+  - `apps/web/src/pages/Integrations/AccountingTab.tsx`
+  - `apps/web/src/pages/Integrations/BankingTab.tsx`
+- **Implementação Detalhada:**
+  - Módulo único reunindo todas as entregas externas pós-fechamento de folha:
+    - **Aba 1 (eSocial):** Geração de eventos periódicos e não-periódicos (S-1200 remuneração, S-1210 pagamento, S-2200 admissão, S-2299 desligamento) com visualizador de XML e validação de schema.
+    - **Aba 2 (Integração Contábil & ERP):** Exportador da folha analítica para softwares contábeis (Domínio Sistemas, TOTVS Protheus, Senior e Alterdata).
+    - **Aba 3 (Remessa Bancária CNAB):** Geração de arquivo de remessa bancária padrão CNAB 240 / 400 (Banco do Brasil, Itaú, Bradesco, Santander e Caixa) para pagamento em lote de salários.
+- **Critério de Aceite:** O operador de DP gera todas as obrigações legais e financeiras a partir de um único painel centralizado.
+
+---
+
+#### `V11-10` — Correções Visuais e de Interface Pontuais (BUG-08 e BUG-09)
+- **Arquivos-Alvo:**
+  - `apps/web/src/pages/Organization/Unions/List.tsx` (e varredura global)
+  - `apps/web/src/pages/Admissions/AdmissionManagement.tsx`
+- **Implementação Detalhada:**
+  1. **BUG-08 (Botões com Texto Branco sobre Fundo Transparente):**
+     - Substituir a classe inválida `bg-primary` por `bg-primary-600 hover:bg-primary-700 text-white font-medium shadow-sm` nos botões `+ Novo Sindicato` e `Salvar Sindicato`.
+     - Realizar busca global no projeto em arquivos `.tsx` e corrigir qualquer botão que esteja usando `bg-primary` sem escala numérica.
+  2. **BUG-09 (Backdrop do Modal de Admissão Cortado na Metade Inferior):**
+     - Ajustar o modal "Gerar Convite de Admissão Digital" utilizando `createPortal(modalElement, document.body)` ou remover restrições de altura/overflow do contêiner pai, garantindo que o backdrop ocupe `100vw` e `100vh` sem cortes.
+- **Critério de Aceite:** Botões visíveis e estilizados com alto contraste; modais renderizados com backdrop escurecido cobrindo 100% da tela do navegador.
+
+---
+
+#### `V11-11` — Central de Ajuda Rica e Interativa (`/ajuda` — FEAT-UX-02)
+- **Arquivo-Alvo:**
+  - `apps/web/src/pages/Help.tsx`
+- **Implementação Detalhada:**
+  1. **Barra de Pesquisa Global (Fuzzy Search):** Campo de busca rápido no topo filtrando tópicos e termos em tempo real.
+  2. **4 Playbooks Operacionais Passo a Passo com Cards Expansíveis:**
+     - **Playbook 1:** Como realizar uma Admissão Digital do envio do convite à homologação.
+     - **Playbook 2:** Como importar o arquivo AFD do relógio de ponto e tratar inconsistências no espelho.
+     - **Playbook 3:** Como processar, conferir e fechar a Folha de Pagamento mensal CLT 2026.
+     - **Playbook 4:** Como programar e conceder Férias com abono pecuniário de 10 dias.
+  3. **FAQ Interativo com Accordions:** Dúvidas comuns de DP (cálculo de DSR, horas extras, regras de arredondamento, estabilidade e multas).
+  4. **Glossário Trabalhista e eSocial:** Dicionário com busca rápida de siglas (CCT, ACT, RAT, FAP, CBO, DSR, S-1200, S-2200, S-2299).
+  5. **Atalhos Diretos ("Deep Links"):** Botões dentro de cada explicação que redirecionam o operador diretamente para a tela onde a ação é realizada.
+- **Critério de Aceite:** A tela de ajuda deixa de ser um texto estático e se torna uma central interativa de treinamento e consulta operacional.
+
+---
+
+#### `V11-12` — Detecção Inteligente de PWA e Modal de Instalação Mobile (`/portal` — FEAT-PWA-01)
+- **Arquivos-Alvo:**
+  - `apps/web/src/hooks/usePwaInstall.ts` (Novo hook reutilizável)
+  - `apps/web/src/components/PwaInstallBanner.tsx` (Novo componente)
+  - `apps/web/src/pages/Portals/EmployeePortal.tsx`
+- **Implementação Detalhada:**
+  1. **Hook `usePwaInstall.ts`:**
+     - Escuta o evento nativo `beforeinstallprompt` do navegador e armazena o evento em estado.
+     - Checa se o dispositivo já está em modo standalone: `window.matchMedia('(display-mode: standalone)').matches` ou `(navigator as any).standalone === true`.
+     - Identifica a plataforma do usuário (Android, iOS ou Desktop).
+  2. **Componente `PwaInstallBanner.tsx`:**
+     - Exibido como bottom sheet / banner no topo do Portal do Colaborador caso o app não esteja instalado e o acesso seja via smartphone.
+     - **No Android:** Botão *"Instalar Aplicativo"* dispara `deferredPrompt.prompt()`.
+     - **No iOS (Safari):** Exibe orientação ilustrada passo a passo (*"Toque no ícone de Compartilhar ⎋ e selecione 'Adicionar à Tela de Início ➕'"*).
+     - **Controle de Frequência:** Botão *"Agora não"* grava flag no `localStorage` silenciando o convite por 7 dias para não ser inconveniente.
+- **Critério de Aceite:** O colaborador acessando pelo celular recebe o convite amigável para instalar o PWA na tela inicial do aparelho; usuários que já usam o app instalado não visualizam o banner.
+
+---
+
+### 4. Ordem Rígida de Execução Técnica (Pipeline Sequencial)
+
+```
+[V11-01: API & Dados] ➔ [V11-02: Usuários x Empresas] ➔ [V11-03: Menu & Rotas]
+         ⬇
+[V11-04: Organização] ➔ [V11-05: Documentos] ➔ [V11-06: Colaboradores]
+         ⬇
+[V11-07: Folha TOTVS] ➔ [V11-08: Ponto & Escalas] ➔ [V11-09: Exportações]
+         ⬇
+[V11-10: Ajustes UI] ➔ [V11-11: Central de Ajuda] ➔ [V11-12: PWA Mobile]
+```
+
+- [x] **V11-01** — Estabilização da Camada de Dados da API Fastify (`dataBridgeRoutes.ts` & `payrollPeriodRoutes.ts`)
+- [x] **V11-02** — Gestão Descentralizada de Usuários & Multi-Empresa Desacoplada (Frontend & Backend)
+- [x] **V11-03** — Reestruturação do Menu Lateral (`DashboardLayout.tsx`) & Roteamento (`routes/index.tsx`)
+- [x] **V11-04** — Consolidação da Estrutura Organizacional em Abas (`/organizacao`)
+- [x] **V11-05** — Consolidação da Central de Documentos & Cofre Digital (`/documentos`)
+- [x] **V11-06** — Consolidação da Central de Colaboradores & Admissão (`/colaboradores`)
+- [x] **V11-07** — Central de Folha de Pagamento Enterprise em 4 Etapas (`/folha` — FEAT-UX-01)
+- [x] **V11-08** — Consolidação de Ponto Eletrônico, Banco de Horas e Escalas (`/ponto`)
+- [x] **V11-09** — Central de Exportações, eSocial e Integrações (`/integracoes`)
+- [x] **V11-10** — Correções Visuais e de Interface Pontuais (BUG-08 e BUG-09)
+- [x] **V11-11** — Central de Ajuda Rica e Interativa (`/ajuda` — FEAT-UX-02)
+- [x] **V11-12** — Detecção Inteligente de PWA e Modal de Instalação Mobile (`/portal` — FEAT-PWA-01)

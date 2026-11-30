@@ -2,14 +2,15 @@ import { useState, useEffect } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { 
-  Building2, Users, UserPlus, Settings, LogOut, LayoutDashboard,
-  CalendarDays, FileText, ShieldCheck, UserMinus, Stethoscope,
-  Briefcase, Clock, Calculator, Activity, ShieldAlert, TrendingUp,
-  ChevronDown, ChevronUp, ChevronRight, Menu, X, Bell, Check, GitBranch, Landmark, MapPin, Watch, HelpCircle, Inbox, Scale,
-  UploadCloud
+  Building2, Users, Settings, LogOut, LayoutDashboard,
+  CalendarDays, FileText, ShieldCheck,
+  Briefcase, Clock, Calculator, Activity, ShieldAlert,
+  ChevronDown, ChevronUp, Menu, X, Check, GitBranch, Landmark, MapPin, Watch, HelpCircle,
+  UploadCloud, Scale, FolderLock, Network
 } from 'lucide-react';
 import { useCompany } from '../contexts/CompanyContext';
 import { NotificationBell } from '../components/NotificationBell';
+import { PendingCompanyAssignment } from '../components/PendingCompanyAssignment';
 
 const NAV_SECTIONS: Array<{
   label: string;
@@ -21,91 +22,44 @@ const NAV_SECTIONS: Array<{
   }>;
 }> = [
   {
-    label: 'Principal',
+    label: 'Operações de DP',
     items: [
       { to: '/dashboard', icon: LayoutDashboard, label: 'Painel Geral', permission: 'view_dashboard' },
-      { to: '/empresas', icon: Building2, label: 'Empresas', permission: 'manage_companies' },
+      { to: '/colaboradores', icon: Users, label: 'Colaboradores & Admissão', permission: 'view_employees' },
+      { to: '/organizacao', icon: Building2, label: 'Estrutura Organizacional', permission: 'manage_org_structure' },
+      { to: '/ponto', icon: Watch, label: 'Ponto & Jornadas', permission: 'view_time_tracking' },
+      { to: '/folha', icon: Calculator, label: 'Folha de Pagamento', permission: 'calculate_payroll' },
+      { to: '/documentos', icon: FolderLock, label: 'Central de Documentos', permission: 'manage_documents' },
+      { to: '/integracoes', icon: Network, label: 'Exportações & Integrações', permission: 'manage_esocial' },
     ]
   },
   {
-    label: 'Organização',
-    items: [
-      { to: '/departamentos', icon: Building2, label: 'Departamentos', permission: 'manage_org_structure' },
-      { to: '/setores', icon: GitBranch, label: 'Setores', permission: 'manage_org_structure' },
-      { to: '/centros-de-custo', icon: Landmark, label: 'Centros de Custo', permission: 'manage_org_structure' },
-      { to: '/lotacoes', icon: MapPin, label: 'Lotações / Locais', permission: 'manage_org_structure' },
-      { to: '/cargos', icon: Briefcase, label: 'Cargos e CBO', permission: 'manage_org_structure' },
-      { to: '/tipos-de-contrato', icon: FileText, label: 'Tipos de Contrato', permission: 'manage_org_structure' },
-      { to: '/sindicatos', icon: Scale, label: 'Sindicatos e CCT', permission: 'manage_unions' },
-      { to: '/admissoes', icon: UserPlus, label: 'Admissão Digital', permission: 'view_employees' },
-      { to: '/funcionarios', icon: Users, label: 'Colaboradores', permission: 'view_employees' },
-      { to: '/funcionarios/movimentacoes', icon: TrendingUp, label: 'Movimentações', permission: 'view_employees' },
-      { to: '/desligamentos', icon: UserMinus, label: 'Desligamentos', permission: 'manage_terminations' },
-    ]
-  },
-  {
-    label: 'Ponto Eletrônico',
-    items: [
-      { to: '/ponto/gestao', icon: Watch, label: 'Gestão de Ponto', permission: 'view_time_tracking' },
-      { to: '/ponto/espelho', icon: Clock, label: 'Espelho e Fechamento', permission: 'view_time_tracking' },
-      { to: '/aprovacoes', icon: ShieldCheck, label: 'Aprovações da Equipe', permission: ['approve_team_requests', 'manage_time_tracking', 'manage_vacations'] },
-      { to: '/jornadas', icon: CalendarDays, label: 'Jornadas de Trabalho', permission: 'manage_time_tracking' },
-      { to: '/feriados', icon: CalendarDays, label: 'Feriados', permission: 'manage_time_tracking' },
-    ]
-  },
-  {
-    label: 'Gestão e Rotinas',
-    items: [
-      { to: '/ferias', icon: CalendarDays, label: 'Férias', permission: 'manage_vacations' },
-      { to: '/afastamentos', icon: Stethoscope, label: 'Afastamentos', permission: 'manage_leaves' },
-      { to: '/beneficios', icon: Briefcase, label: 'Benefícios', permission: 'manage_benefits' },
-    ]
-  },
-  {
-    label: 'Folha de Pagamento',
-    items: [
-      { to: '/folha/processamento', icon: Calculator, label: 'Motor de Cálculo', permission: 'calculate_payroll' },
-      { to: '/folha/lancamentos', icon: Activity, label: 'Lançamentos Variáveis', permission: 'manage_payroll_events' },
-      { to: '/folha/holerites', icon: FileText, label: 'Holerites', permission: 'view_payslips' },
-      { to: '/folha/rubricas', icon: Settings, label: 'Rubricas e Regras', permission: 'manage_rubrics' },
-      { to: '/folha/relatorios', icon: TrendingUp, label: 'Relatórios Analíticos', permission: 'view_payroll_accounting' },
-      { to: '/contabilidade', icon: Landmark, label: 'Contabilidade & Obrigações', permission: 'view_payroll_accounting' },
-    ]
-  },
-  {
-    label: 'Conformidade',
-    items: [
-      { to: '/esocial', icon: Activity, label: 'eSocial', permission: 'manage_esocial' },
-      { to: '/sst', icon: ShieldAlert, label: 'SST', permission: 'view_sst' },
-    ]
-  },
-  {
-    label: 'Documentos',
-    items: [
-      { to: '/documentos/recepcao', icon: Inbox, label: 'Recepção / Auditoria', permission: 'manage_documents' },
-      { to: '/documentos/templates', icon: FileText, label: 'Modelos', permission: 'manage_documents' },
-      { to: '/documentos/cofre', icon: ShieldCheck, label: 'Cofre Digital', permission: 'manage_documents' },
-    ]
-  },
-  {
-    label: 'Sistema',
+    label: 'Sistema & Apoio',
     items: [
       { to: '/implantacao', icon: UploadCloud, label: 'Implantação / Carga', permission: ['manage_settings', 'calculate_payroll'] },
-      { to: '/auditoria', icon: ShieldCheck, label: 'Auditoria', permission: 'view_audit_logs' },
+      { to: '/auditoria', icon: ShieldCheck, label: 'Auditoria de Ações', permission: 'view_audit_logs' },
       { to: '/configuracoes', icon: Settings, label: 'Configurações Globais', permission: ['manage_settings', 'manage_roles'] },
-      { to: '/configuracoes/tabelas-legais', icon: Calculator, label: 'Parâmetros Legais', permission: 'manage_legal_parameters' },
-      { to: '/ajuda', icon: HelpCircle, label: 'Ajuda / Tutorial' },
+      { to: '/configuracoes/tabelas-legais', icon: Scale, label: 'Parâmetros Legais', permission: 'manage_legal_parameters' },
+      { to: '/ajuda', icon: HelpCircle, label: 'Central de Ajuda' },
     ]
   },
 ];
 
 export default function DashboardLayout() {
   const { user, hasPermission, signOut, isSystemAdmin } = useAuth();
-  const { companies, selectedCompanyId, selectedCompany, setSelectedCompanyId } = useCompany();
+  const { companies, selectedCompanyId, selectedCompany, setSelectedCompanyId, hasAssignedCompany, loading: companyLoading } = useCompany();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [companyDropdownOpen, setCompanyDropdownOpen] = useState(false);
+
+  const isExemptRoute = 
+    location.pathname === '/ajuda' || 
+    location.pathname.startsWith('/configuracoes') || 
+    location.pathname.startsWith('/empresas') ||
+    location.pathname === '/implantacao';
+
+  const showPendingCompany = !companyLoading && !hasAssignedCompany && !isExemptRoute;
 
   // Filtragem de seções e itens conforme as permissões ativas do usuário
   const visibleSections = NAV_SECTIONS.map((section) => {
@@ -132,8 +86,43 @@ export default function DashboardLayout() {
   }, [collapsedSections]);
 
   const isItemActive = (path: string) => {
-    if (path === '/funcionarios') {
-      return location.pathname === '/funcionarios' || (location.pathname.startsWith('/funcionarios/') && !location.pathname.startsWith('/funcionarios/movimentacoes'));
+    if (path === '/colaboradores') {
+      return location.pathname.startsWith('/colaboradores') || 
+             location.pathname.startsWith('/funcionarios') || 
+             location.pathname.startsWith('/admissoes') || 
+             location.pathname.startsWith('/desligamentos');
+    }
+    if (path === '/organizacao') {
+      return location.pathname.startsWith('/organizacao') ||
+             location.pathname.startsWith('/empresas') ||
+             location.pathname.startsWith('/departamentos') ||
+             location.pathname.startsWith('/setores') ||
+             location.pathname.startsWith('/centros-de-custo') ||
+             location.pathname.startsWith('/lotacoes') ||
+             location.pathname.startsWith('/cargos') ||
+             location.pathname.startsWith('/tipos-de-contrato') ||
+             location.pathname.startsWith('/sindicatos');
+    }
+    if (path === '/ponto') {
+      return location.pathname.startsWith('/ponto') ||
+             location.pathname.startsWith('/aprovacoes') ||
+             location.pathname.startsWith('/jornadas') ||
+             location.pathname.startsWith('/feriados');
+    }
+    if (path === '/folha') {
+      return location.pathname.startsWith('/folha') ||
+             location.pathname.startsWith('/ferias') ||
+             location.pathname.startsWith('/afastamentos') ||
+             location.pathname.startsWith('/beneficios');
+    }
+    if (path === '/documentos') {
+      return location.pathname.startsWith('/documentos');
+    }
+    if (path === '/integracoes') {
+      return location.pathname.startsWith('/integracoes') ||
+             location.pathname.startsWith('/esocial') ||
+             location.pathname.startsWith('/sst') ||
+             location.pathname.startsWith('/contabilidade');
     }
     if (path === '/configuracoes') {
       return location.pathname === '/configuracoes';
@@ -318,9 +307,11 @@ export default function DashboardLayout() {
                 onClick={() => setCompanyDropdownOpen(!companyDropdownOpen)}
                 className="hidden md:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors mr-2 cursor-pointer"
               >
-                <Building2 size={16} className="text-slate-500" />
-                <span className="text-sm font-medium text-slate-700 truncate max-w-[150px]">
-                  {selectedCompany?.trade_name || selectedCompany?.corporate_name || "Selecione a Empresa"}
+                <Building2 size={16} className={hasAssignedCompany ? "text-slate-500" : "text-amber-500"} />
+                <span className={`text-sm font-medium truncate max-w-[150px] ${hasAssignedCompany ? "text-slate-700" : "text-amber-700"}`}>
+                  {hasAssignedCompany 
+                    ? (selectedCompany?.trade_name || selectedCompany?.corporate_name || "Selecione a Empresa")
+                    : "Sem Empresa Vinculada"}
                 </span>
                 <ChevronDown size={14} className="text-slate-400" />
               </button>
@@ -387,7 +378,11 @@ export default function DashboardLayout() {
         {/* Page Content */}
         <main className="flex-1 overflow-auto">
           <div className="p-4 lg:p-8 max-w-[1800px] mx-auto">
-            <Outlet />
+            {showPendingCompany ? (
+              <PendingCompanyAssignment />
+            ) : (
+              <Outlet />
+            )}
           </div>
         </main>
       </div>

@@ -1,345 +1,663 @@
-import { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
-  BookOpen, Building2, Users, CalendarDays, Calculator, 
-  ShieldCheck, Activity, FileText, CheckCircle2, ChevronRight
+  BookOpen, 
+  Search, 
+  Building2, 
+  Users, 
+  Watch, 
+  Calculator, 
+  ShieldCheck, 
+  Network, 
+  FolderLock, 
+  CheckCircle2, 
+  ChevronRight, 
+  ChevronDown, 
+  HelpCircle, 
+  FileText, 
+  ArrowRight, 
+  Lightbulb, 
+  ExternalLink,
+  LifeBuoy,
+  Sparkles,
+  PlayCircle,
+  BookMarked
 } from 'lucide-react';
 
-type Category = 'basicos' | 'colaboradores' | 'ponto' | 'rotinas' | 'motor' | 'conformidade';
+interface PlaybookStep {
+  title: string;
+  description: string;
+  route?: string;
+}
 
-const CATEGORIES: { id: Category; label: string; icon: React.ElementType; desc: string }[] = [
-  { id: 'basicos', label: 'Cadastros Fundamentais', icon: Building2, desc: 'Empresas, Lotações, Cargos e Estrutura.' },
-  { id: 'colaboradores', label: 'Colaboradores (Perfil 360º)', icon: Users, desc: 'Admissão, Dependentes, Contratos e Histórico.' },
-  { id: 'ponto', label: 'Jornada, Ponto e Escalas', icon: CalendarDays, desc: 'Feriados, Cargas Horárias e Espelho.' },
-  { id: 'rotinas', label: 'Rotinas de DP', icon: Activity, desc: 'Férias, Afastamentos e Desligamentos.' },
-  { id: 'motor', label: 'Motor e Folha', icon: Calculator, desc: 'Processamento, Rubricas, Complementar e Dissídio.' },
-  { id: 'conformidade', label: 'Sistema e Conformidade', icon: ShieldCheck, desc: 'Auditoria, eSocial, Cofre Digital.' },
+interface Playbook {
+  id: string;
+  title: string;
+  category: string;
+  duration: string;
+  summary: string;
+  steps: PlaybookStep[];
+}
+
+interface FaqItem {
+  question: string;
+  answer: string;
+  tags: string[];
+}
+
+const PLAYBOOKS: Playbook[] = [
+  {
+    id: 'fechamento-folha',
+    title: 'Fechamento Mensal da Folha de Pagamento',
+    category: 'Folha',
+    duration: '4 Passos • 15 min',
+    summary: 'Roteiro sequencial para conciliar eventos variáveis, rodar o cálculo com encargos tributários e emitir os holerites.',
+    steps: [
+      {
+        title: '1. Fechamento de Ponto e Lançamentos Variáveis',
+        description: 'Verifique se todas as batidas e espelhos de ponto foram aprovados. Acesse Folha > Lançamentos Variáveis para conferir horas extras, faltas, adicionais noturnos e comissões.',
+        route: '/folha?tab=lancamentos',
+      },
+      {
+        title: '2. Execução do Motor de Cálculo',
+        description: 'Acesse Folha > Motor de Cálculo. Selecione a competência (mês/ano) e clique em "Calcular Folha". O motor apurará as bases de INSS progressivo, IRRF simplificado/deduções e FGTS automaticamente.',
+        route: '/folha?tab=processamento',
+      },
+      {
+        title: '3. Auditoria Analítica e Relatórios',
+        description: 'Vá para a aba Relatórios Analíticos para conferir o resumo por Centro de Custo, totais líquidos e encargos patronais (INSS Empresa + RAT + FAP + Terceiros).',
+        route: '/folha?tab=relatorios',
+      },
+      {
+        title: '4. Publicação de Holerites e Transmissão S-1200',
+        description: 'Publique os holerites no Portal do Colaborador e envie o lote de remunerações S-1200 e fechamento S-1299 no módulo de Exportações & Integrações.',
+        route: '/folha?tab=holerites',
+      },
+    ],
+  },
+  {
+    id: 'admissao-digital',
+    title: 'Admissão Digital Self-Service de Candidatos',
+    category: 'Colaboradores',
+    duration: '3 Passos • 10 min',
+    summary: 'Como gerar convites com link criptografado para o candidato preencher dados e enviar documentos com validação por OCR.',
+    steps: [
+      {
+        title: '1. Geração do Convite de Admissão',
+        description: 'Acesse Colaboradores & Admissão > Admissão Digital e clique em "Novo Convite de Admissão". Preencha o nome, e-mail e cargo previsto do futuro colaborador.',
+        route: '/colaboradores?tab=admissao',
+      },
+      {
+        title: '2. Preenchimento pelo Candidato',
+        description: 'O candidato recebe um e-mail ou link de WhatsApp com token seguro. Ele faz upload do RG/CNH, comprovante de residência e preenche dependentes pelo celular.',
+      },
+      {
+        title: '3. Homologação e Contratação pelo DP',
+        description: 'O DP revisa os documentos na fila de admissões, clica em "Homologar e Criar Contrato" e o colaborador é inserido imediatamente no quadro ativo, disparando o evento S-2200 do eSocial.',
+        route: '/colaboradores?tab=admissao',
+      },
+    ],
+  },
+  {
+    id: 'gestao-ponto',
+    title: 'Tratamento de Ponto e Emissão de Espelho (Portaria 671)',
+    category: 'Ponto',
+    duration: '3 Passos • 8 min',
+    summary: 'Fluxo diário de batidas, conciliação de marcações faltantes, banco de horas e aprovação do espelho.',
+    steps: [
+      {
+        title: '1. Auditoria Diária de Marcações (AFD / REP)',
+        description: 'Acesse Ponto & Jornadas > Gestão Diária. Verifique batidas ímpares, atrasos e solicitações de esquecimento enviadas pelos colaboradores.',
+        route: '/ponto?tab=gestao',
+      },
+      {
+        title: '2. Aprovações da Equipe pelos Gestores',
+        description: 'Na aba "Aprovações da Equipe", gestores de departamento validam atestados médicos, abonos de faltas e autorizações de horas extras.',
+        route: '/ponto?tab=aprovacoes',
+      },
+      {
+        title: '3. Emissão e Fechamento do Espelho de Ponto',
+        description: 'Acesse "Espelho & Fechamento" para gerar o espelho consolidado mensal de cada contrato com assinatura digital do empregado.',
+        route: '/ponto?tab=espelho',
+      },
+    ],
+  },
+  {
+    id: 'programacao-ferias',
+    title: 'Programação e Concessão de Férias Individuais e Coletivas',
+    category: 'Férias',
+    duration: '4 Passos • 12 min',
+    summary: 'Fluxo completo do período aquisitivo à concessão de dias, abono pecuniário (venda de 10 dias) e adiantamento de 13º salário.',
+    steps: [
+      {
+        title: '1. Controle do Período Aquisitivo e Concessivo',
+        description: 'Acesse Colaboradores > Férias para acompanhar a linha do tempo de aquisição de cada funcionário, evitando a dobra legal prevista no art. 137 da CLT.',
+        route: '/ferias',
+      },
+      {
+        title: '2. Agendamento e Fracionamento (Reforma Trabalhista)',
+        description: 'Selecione o contrato e clique em "Programar Férias". É permitido o fracionamento em até 3 períodos (sendo um não inferior a 14 dias e nenhum menor que 5 dias).',
+        route: '/ferias',
+      },
+      {
+        title: '3. Opção de Abono Pecuniário e 1ª Parcela do 13º',
+        description: 'Defina se haverá conversão de 1/3 em abono pecuniário e se o colaborador solicitou adiantamento da 1ª parcela do 13º salário.',
+      },
+      {
+        title: '4. Cálculo do Recibo de Férias e Pagamento Antecipado',
+        description: 'O cálculo apura a remuneração integral + 1/3 constitucional, com vencimento legal de pagamento até 2 dias antes do início do gozo (art. 145 CLT).',
+        route: '/folha?tab=processamento',
+      },
+    ],
+  },
+];
+
+interface GlossaryTerm {
+  term: string;
+  acronym: string;
+  category: 'Trabalhista' | 'Previdenciário' | 'eSocial' | 'Ponto';
+  definition: string;
+}
+
+const GLOSSARY_TERMS: GlossaryTerm[] = [
+  {
+    acronym: 'CCT',
+    term: 'Convenção Coletiva de Trabalho',
+    category: 'Trabalhista',
+    definition: 'Acordo normativo celebrado entre sindicato dos empregados e sindicato patronal que estipula condições aplicáveis a toda a categoria (pisos, adicionais e benefícios).',
+  },
+  {
+    acronym: 'ACT',
+    term: 'Acordo Coletivo de Trabalho',
+    category: 'Trabalhista',
+    definition: 'Pacto estipulado entre o sindicato profissional e uma empresa específica, com regras válidas exclusivamente no âmbito daquela organização.',
+  },
+  {
+    acronym: 'RAT / FAP',
+    term: 'Risco Ambiental do Trabalho e Fator Acidentário',
+    category: 'Previdenciário',
+    definition: 'Alíquota de 1% a 3% (RAT) multiplicada pelo multiplicador de desempenho da empresa (FAP de 0,5 a 2,0) para cobrir custos de acidentes e aposentadorias especiais.',
+  },
+  {
+    acronym: 'CBO',
+    term: 'Classificação Brasileira de Ocupações',
+    category: 'Trabalhista',
+    definition: 'Código oficial do Ministério do Trabalho que identifica a atividade profissional desempenhada pelo empregado para fins de registro e eSocial.',
+  },
+  {
+    acronym: 'DSR',
+    term: 'Descanso Semanal Remunerado',
+    category: 'Trabalhista',
+    definition: 'Repouso remunerado de 24 horas consecutivas garantido por lei, com reflexos obrigatórios sobre horas extras e adicionais noturnos calculados na folha.',
+  },
+  {
+    acronym: 'S-1200',
+    term: 'Remuneração de Trabalhador RGPS',
+    category: 'eSocial',
+    definition: 'Evento mensal do eSocial que discrimina todas as rubricas de vencimentos e descontos devidas a cada colaborador na competência.',
+  },
+  {
+    acronym: 'S-2200',
+    term: 'Cadastramento Inicial e Admissão',
+    category: 'eSocial',
+    definition: 'Evento enviado antes do início da prestação de serviços com dados cadastrais, cargo, salário, jornada e local de trabalho do admitido.',
+  },
+  {
+    acronym: 'S-2299',
+    term: 'Desligamento de Vínculo',
+    category: 'eSocial',
+    definition: 'Evento rescisório transmitido ao eSocial contendo as verbas rescisórias e as datas de término do contrato de trabalho.',
+  },
+  {
+    acronym: 'AFD / REP-P',
+    term: 'Arquivo Fonte de Dados / Registrador Eletrônico',
+    category: 'Ponto',
+    definition: 'Arquivo padronizado pela Portaria 671 MTE contendo o registro bruto e imutável das marcações de ponto feitas pelos colaboradores.',
+  },
+];
+
+const FAQS: FaqItem[] = [
+  {
+    question: 'Por que vejo o aviso "Acesso Pendente" ao entrar no sistema?',
+    answer: 'No CoupleRH, a conta do usuário pode existir sem estar obrigatoriamente amarrada a uma única empresa fixa. Se você visualiza a tela de Acesso Pendente, significa que seu usuário foi cadastrado, mas o administrador ainda não associou seu perfil a uma ou mais filiais ativas. Solicite ao Gestor do RH ou Administrador para conceder acesso em Configurações > Usuários & Permissões.',
+    tags: ['empresa', 'acesso', 'permissao', 'login'],
+  },
+  {
+    question: 'Como funciona o cálculo das faixas progressivas do INSS e dedução do IRRF?',
+    answer: 'O motor de folha segue estritamente a Emenda Constitucional 103/2019. O INSS é apurado fatiando o salário pelas faixas progressivas (7,5%, 9%, 12% e 14%) até o teto oficial. Para o IRRF, o sistema compara automaticamente o desconto simplificado (25% do teto) com as deduções legais (INSS + R$ 189,59 por dependente + pensão) e aplica a opção mais vantajosa para o colaborador.',
+    tags: ['inss', 'irrf', 'tributos', 'calculo', 'motor'],
+  },
+  {
+    question: 'O que fazer quando uma batida de ponto for esquecida pelo funcionário?',
+    answer: 'O funcionário pode registrar uma solicitação de inclusão de batida direto pelo Portal do Colaborador (web ou app PWA). Essa solicitação entra na aba "Aprovações da Equipe" do gestor de DP. Uma vez aprovada, a marcação é inserida com status justificado e registrada na auditoria conforme a Portaria 671 MTE.',
+    tags: ['ponto', 'batida', 'esquecimento', 'portaria 671'],
+  },
+  {
+    question: 'Como cadastrar novas Convenções Coletivas e Pisos Salariais por Sindicato?',
+    answer: 'Acesse Estrutura Organizacional > aba "Sindicatos & CCT". Localize o sindicato da categoria e clique em "Adicionar Convenção (CCT)". Você poderá cadastrar vigência, piso salarial normativo, percentuais de horas extras diferenciadas (ex: 60% e 100%) e regras de adicionais de tempo de serviço (anuênio, triênio, quinquênio).',
+    tags: ['sindicato', 'cct', 'piso', 'adicional', 'convencao'],
+  },
+  {
+    question: 'Como instalar o aplicativo no celular para o Portal do Colaborador (PWA)?',
+    answer: 'Ao abrir o link do portal (/portal/login ou /portal/dashboard) no navegador do celular (Chrome no Android ou Safari no iPhone), o sistema exibe automaticamente um convite para instalar. No Android, basta clicar em "Instalar Agora". No iPhone, toque em Compartilhar > "Adicionar à Tela de Início". O app passa a funcionar direto na tela inicial sem precisar de App Store.',
+    tags: ['pwa', 'mobile', 'celular', 'portal', 'app'],
+  },
 ];
 
 export default function Help() {
-  const [activeCategory, setActiveCategory] = useState<Category>('basicos');
+  const [activeTab, setActiveTab] = useState<'modulos' | 'playbooks' | 'glossario' | 'faq' | 'suporte'>('modulos');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedPlaybookId, setSelectedPlaybookId] = useState<string>('fechamento-folha');
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
-  const renderContent = () => {
-    switch (activeCategory) {
-      case 'basicos':
-        return (
-          <div className="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div>
-              <h2 className="text-2xl font-extrabold text-slate-900 font-display mb-2">Cadastros Fundamentais</h2>
-              <p className="text-slate-600">A base do sistema coupleRH. Lembre-se do princípio: <strong>Cadastro define a realidade.</strong> Se a fundação estiver correta, a folha será calculada com precisão.</p>
-            </div>
+  const selectedPlaybook = useMemo(() => {
+    return PLAYBOOKS.find(p => p.id === selectedPlaybookId) || PLAYBOOKS[0];
+  }, [selectedPlaybookId]);
 
-            <div className="space-y-6">
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="text-lg font-bold text-slate-800 border-b border-slate-100 pb-2 mb-4 flex items-center gap-2">
-                  <Building2 size={20} className="text-primary-500" />
-                  Empresas e Matriz
-                </h3>
-                <p className="text-slate-600 text-sm mb-3">Tudo no coupleRH é isolado por Empresa (Tenant). O cálculo de encargos patronais depende estritamente do enquadramento tributário (Simples Nacional, Lucro Real) cadastrado no perfil da empresa.</p>
-                <ul className="list-none space-y-2 text-sm text-slate-600">
-                  <li className="flex gap-2 items-start"><CheckCircle2 size={16} className="text-emerald-500 mt-0.5 shrink-0" /> Acesse <strong>Principal {'>'} Empresas</strong> para editar ou criar novas empresas filiais.</li>
-                  <li className="flex gap-2 items-start"><CheckCircle2 size={16} className="text-emerald-500 mt-0.5 shrink-0" /> Utilize o seletor no topo direito da tela para alternar entre as empresas. Os dados são estritamente isolados por RLS no banco de dados.</li>
-                </ul>
-              </section>
+  // Filtro de FAQ
+  const filteredFaqs = useMemo(() => {
+    if (!searchTerm.trim()) return FAQS;
+    const term = searchTerm.toLowerCase();
+    return FAQS.filter(f => 
+      f.question.toLowerCase().includes(term) || 
+      f.answer.toLowerCase().includes(term) ||
+      f.tags.some(t => t.includes(term))
+    );
+  }, [searchTerm]);
 
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="text-lg font-bold text-slate-800 border-b border-slate-100 pb-2 mb-4 flex items-center gap-2">
-                  <FileText size={20} className="text-primary-500" />
-                  Estrutura Organizacional e Centros de Custo
-                </h3>
-                <p className="text-slate-600 text-sm mb-3">A hierarquia contábil e administrativa permite a geração de relatórios rateados.</p>
-                <ul className="list-disc pl-5 space-y-1 text-sm text-slate-600">
-                  <li><strong>Departamentos e Setores:</strong> Organizam os colaboradores de forma hierárquica (ex: Diretoria Administrativa {'>'} Setor Financeiro).</li>
-                  <li><strong>Centros de Custo:</strong> Essenciais para a contabilização da folha. Ao lançar a folha, o Motor divide o custo patronal pelo CC alocado.</li>
-                </ul>
-              </section>
-
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="text-lg font-bold text-slate-800 border-b border-slate-100 pb-2 mb-4 flex items-center gap-2">
-                  <Activity size={20} className="text-primary-500" />
-                  Cargos, CBO e Lotações Tributárias
-                </h3>
-                <p className="text-slate-600 text-sm mb-3">Antes de admitir qualquer funcionário, estes três cadastros devem estar concluídos:</p>
-                <div className="grid grid-cols-1 gap-4 text-sm text-slate-600">
-                  <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
-                    <strong className="text-slate-800">Cargos:</strong> Vinculados à tabela do eSocial. Exigem o código CBO correto.
-                  </div>
-                  <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
-                    <strong className="text-slate-800">Tipos de Contrato:</strong> O motor identifica se a pessoa é Celetista, Estagiário ou Autônomo e adapta as deduções tributárias.
-                  </div>
-                  <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
-                    <strong className="text-slate-800">Lotações Tributárias (Locais):</strong> Define onde o trabalhador presta serviço (FPAS, Código de Terceiros). Crítico para o S-1020 do eSocial.
-                  </div>
-                </div>
-              </section>
-            </div>
-          </div>
-        );
-
-      case 'colaboradores':
-        return (
-          <div className="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div>
-              <h2 className="text-2xl font-extrabold text-slate-900 font-display mb-2">Colaboradores (Perfil 360º)</h2>
-              <p className="text-slate-600">Acesse <strong>Organização {'>'} Colaboradores</strong>. A visão do colaborador é dividida em várias abas detalhadas. Aqui você realiza admissões, alterações salariais e cadastro de regras individuais.</p>
-            </div>
-
-            <div className="space-y-4">
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="font-bold text-slate-800 mb-2">1. Dados Pessoais, Contatos e Documentos</h3>
-                <p className="text-sm text-slate-600 mb-2">Mantém a conformidade cadastral (S-2200). Validação estrita de CPF obrigatória. Endereço é utilizado para o cálculo automático do Vale Transporte.</p>
-              </section>
-
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm border-l-4 border-l-primary-500">
-                <h3 className="font-bold text-slate-800 mb-2">2. Contrato de Trabalho</h3>
-                <p className="text-sm text-slate-600 mb-2">O coração da admissão. Aqui você define o Cargo, Salário Base Mensal/Horista, Jornada de Trabalho e Lotação. Qualquer alteração aqui reflete instantaneamente no próximo processamento do Motor.</p>
-              </section>
-
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="font-bold text-slate-800 mb-2">3. Dependentes (IRRF e Salário-Família)</h3>
-                <p className="text-sm text-slate-600 mb-2">Para cada dependente (filhos, enteados, cônjuge), você deve sinalizar dois switches importantes:</p>
-                <ul className="list-disc pl-5 text-sm text-slate-600 space-y-1">
-                  <li><strong>Abater IRRF:</strong> Se ativo, o Motor reduzirá a base de cálculo do Imposto de Renda.</li>
-                  <li><strong>Salário-Família:</strong> Se ativo e o salário enquadrar no teto legal, injeta o provento no holerite.</li>
-                </ul>
-              </section>
-
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="font-bold text-slate-800 mb-2">4. Eventos Fixos e Benefícios</h3>
-                <p className="text-sm text-slate-600 mb-2">Se o funcionário possui desconto de pensão alimentícia ou recebe quebra de caixa todo mês, cadastre na aba de <strong>Eventos Fixos</strong>. O Motor sempre os injetará automaticamente na folha.</p>
-              </section>
-
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm border-l-4 border-l-amber-500">
-                <h3 className="font-bold text-slate-800 mb-2">5. Reajustes / Dissídio Mágico</h3>
-                <p className="text-sm text-slate-600 mb-2">Na aba de Dissídio, ao clicar em "Novo Reajuste":</p>
-                <ol className="list-decimal pl-5 text-sm text-slate-600 space-y-1">
-                  <li>Informe o valor em percentual ou monetário e a data efetiva (Data-Base).</li>
-                  <li>Se a data for retroativa (meses passados que já tiveram a folha fechada), o coupleRH usará sua <strong>Inteligência de Diferenças</strong>.</li>
-                  <li>O sistema atualizará o salário atual e <strong>gerará silenciosamente competências do tipo Complementar</strong> aguardando processamento na tela da Folha. Sem planilhas, sem dor de cabeça!</li>
-                </ol>
-              </section>
-            </div>
-          </div>
-        );
-
-      case 'ponto':
-        return (
-          <div className="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div>
-              <h2 className="text-2xl font-extrabold text-slate-900 font-display mb-2">Jornada, Ponto e Escalas</h2>
-              <p className="text-slate-600">A relação entre o relógio de ponto e a conversão matemática da folha.</p>
-            </div>
-
-            <div className="grid md:grid-cols-2 gap-6">
-              <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="text-lg font-bold text-slate-800 border-b border-slate-100 pb-2 mb-4">Jornadas e Cargas</h3>
-                <p className="text-sm text-slate-600 mb-2">Vá em <strong>Ponto e Escalas {'>'} Jornadas</strong>.</p>
-                <p className="text-sm text-slate-600">Define o divisor salarial padrão. Se a jornada for 220h (padrão CLT), o sistema pega o salário mensal base, divide por 220 para descobrir o valor da hora e aplicar 50% nas horas extras. Fator crítico para o motor.</p>
-              </div>
-
-              <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="text-lg font-bold text-slate-800 border-b border-slate-100 pb-2 mb-4">Feriados</h3>
-                <p className="text-sm text-slate-600 mb-2">Vá em <strong>Ponto e Escalas {'>'} Feriados</strong>.</p>
-                <p className="text-sm text-slate-600">A contabilização do DSR (Descanso Semanal Remunerado) sobre horas extras, que ocorre no processamento da folha, verifica automaticamente a tabela de feriados vinculada ao estado/município do funcionário.</p>
-              </div>
-
-              <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm md:col-span-2">
-                <h3 className="text-lg font-bold text-slate-800 border-b border-slate-100 pb-2 mb-4">Espelho de Ponto (Timesheet)</h3>
-                <p className="text-sm text-slate-600 mb-2">Tela dedicada a visualizar e ajustar (apontamento de exceções) o espelho do mês do trabalhador.</p>
-                <p className="text-sm text-slate-600"><strong>Dica de uso:</strong> As Horas Extras a 50%, Adicional Noturno e Faltas (em dias e horas) exportadas do relógio de ponto devem ser enviadas diretamente para a tela de Lançamentos Variáveis da folha para serem monetizadas.</p>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'rotinas':
-        return (
-          <div className="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div>
-              <h2 className="text-2xl font-extrabold text-slate-900 font-display mb-2">Rotinas de DP Avançadas</h2>
-              <p className="text-slate-600">Férias, Afastamentos e Rescisões. O coupleRH utiliza Wizards interativos para prevenir erros antes da geração dos eventos do eSocial.</p>
-            </div>
-
-            <div className="space-y-6">
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm border-t-4 border-t-primary-500">
-                <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
-                  <CalendarDays size={20} className="text-primary-500" />
-                  Fluxo de Férias (Wizard)
-                </h3>
-                <ol className="list-decimal pl-5 space-y-3 text-sm text-slate-600">
-                  <li>Acesse <strong>Gestão e Rotinas {'>'} Férias</strong>. A aba <strong>Períodos Aquisitivos</strong> exibe de forma imediata o saldo de férias de toda a empresa. Não é necessário calcular!</li>
-                  <li>Clique em <strong>+ Programar Férias</strong>.</li>
-                  <li><strong>Passo 1:</strong> Selecione o funcionário e o período aquisitivo (vencido ou proporcional).</li>
-                  <li><strong>Passo 2:</strong> Defina os dias de gozo (ex: 20 ou 30). Escolha se haverá <strong>Abono Pecuniário (venda de 1/3)</strong> e a data que as férias iniciarão.</li>
-                  <li><strong>Passo 3:</strong> Resumo. Marque a checkbox de <strong>"Gerar Recibo de Férias Imediatamente"</strong> e salve.</li>
-                  <li><strong>A Mágica:</strong> O Motor de Cálculo rodará invisivelmente, criará o holerite de férias no módulo da folha com os eventos corretos (Férias Proporcionais, 1/3 Constitucional, Adiantamento, INSS, IRRF) e deduzirá esses dias da folha mensal corrente!</li>
-                </ol>
-              </section>
-
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm border-t-4 border-t-amber-500">
-                <h3 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
-                  <Activity size={20} className="text-amber-500" />
-                  Desligamentos e TRCT
-                </h3>
-                <ol className="list-decimal pl-5 space-y-3 text-sm text-slate-600">
-                  <li>Acesse <strong>Organização {'>'} Desligamentos</strong> e clique em <strong>+ Novo Desligamento</strong>.</li>
-                  <li>Selecione o Motivo (Sem Justa Causa, Pedido, etc) — o sistema bloqueia os campos legais adequados ao motivo.</li>
-                  <li>Defina o formato do <strong>Aviso Prévio</strong> (Indenizado ou Trabalhado).</li>
-                  <li>Ao ir para a última etapa, o Motor processará o <strong>Termo de Rescisão (TRCT) Simulado</strong>. Verifique os dias trabalhados, 13º proporcional, Férias Vencidas+Proporcionais, multa do FGTS.</li>
-                  <li>Ao confirmar, o status do funcionário mudará permanentemente para `TERMINATED` e o TRCT receberá um *snapshot* imutável no banco. O funcionário deixará de rodar na Folha Mensal automática.</li>
-                </ol>
-              </section>
-            </div>
-          </div>
-        );
-
-      case 'motor':
-        return (
-          <div className="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div>
-              <h2 className="text-2xl font-extrabold text-slate-900 font-display mb-2">Motor de Cálculo e Folha</h2>
-              <p className="text-slate-600">O núcleo de engenharia pesada do sistema. Nenhuma regra legal (INSS, IRRF) existe no Frontend; todas estão protegidas no servidor.</p>
-            </div>
-
-            <div className="space-y-6">
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="text-lg font-bold text-slate-800 border-b border-slate-100 pb-2 mb-4">Lançamentos Variáveis</h3>
-                <p className="text-sm text-slate-600 mb-2">Acesse <strong>Ponto e Folha {'>'} Lançamentos Variáveis</strong>. Aqui você deve importar ou preencher as horas extras, descontos por atraso, ajuda de custo (não incidente) para cada contrato no mês vigente. O motor olhará para esta tabela ao processar.</p>
-              </section>
-
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm border-l-4 border-l-primary-500">
-                <h3 className="text-lg font-bold text-slate-800 mb-4">Processamento da Folha</h3>
-                <p className="text-sm text-slate-600 mb-3">Vá em <strong>Motor de Cálculo</strong>.</p>
-                <ol className="list-decimal pl-5 space-y-2 text-sm text-slate-600">
-                  <li>Selecione o Período. O status inicial é "Aberto".</li>
-                  <li>Clique em <strong>Processar Tudo</strong>.</li>
-                  <li>O backend fará o cálculo individual de todos os funcionários, respeitando faltas, lendo os dependentes para baixar o IRRF simplificado ou padrão (o que for mais benéfico ao funcionário), calculando DSR, calculando o teto do INSS e gerando bases para FGTS.</li>
-                  <li>Se houver erro, os Logs aparecerão. Se sucesso, o botão "Fechar Folha" será habilitado. Uma folha fechada <strong>não pode mais ser alterada</strong>.</li>
-                </ol>
-              </section>
-
-              <div className="grid md:grid-cols-2 gap-6">
-                <section className="bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-sm">
-                  <h3 className="text-lg font-bold text-slate-800 border-b border-slate-200 pb-2 mb-4">Folha Complementar Mágica</h3>
-                  <p className="text-sm text-slate-600 mb-3">Após fechar uma folha mensal, e descobrir depois que o sindicato aprovou o Dissídio ou o funcionário esqueceu de mandar uma hora extra:</p>
-                  <ul className="list-disc pl-5 space-y-2 text-sm text-slate-600">
-                    <li>Clique em <strong>+ Complementar</strong> na tela do Motor.</li>
-                    <li>Vincule a folha original (Fechada).</li>
-                    <li>O Motor <strong>simula 100% da nova realidade</strong>, cruza contra o que já foi pago no banco, e cria o recibo complementar exibindo apenas a diferença! Os impostos são calculados apenas sobre o Delta.</li>
-                  </ul>
-                </section>
-
-                <section className="bg-slate-50 p-6 rounded-xl border border-slate-200 shadow-sm">
-                  <h3 className="text-lg font-bold text-slate-800 border-b border-slate-200 pb-2 mb-4 text-emerald-600">Memória de Cálculo (Auditoria Máxima)</h3>
-                  <p className="text-sm text-slate-600 mb-3">Sempre que houver dúvida em como o sistema chegou a um desconto de INSS, use a Memória de Cálculo:</p>
-                  <ol className="list-decimal pl-5 space-y-2 text-sm text-slate-600">
-                    <li>Expanda um holerite calculado na tela do Motor.</li>
-                    <li>Role até o final e clique em <strong>Ver Memória de Cálculo</strong>.</li>
-                    <li>O sistema emitirá o rastro logístico linha a linha de cada rubrica: base aplicada, teto esbarrado, fórmula matemática em texto puro e origem. Fim das planilhas escondidas!</li>
-                  </ol>
-                </section>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'conformidade':
-        return (
-          <div className="space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <div>
-              <h2 className="text-2xl font-extrabold text-slate-900 font-display mb-2">Sistema e Conformidade</h2>
-              <p className="text-slate-600">Gestão global do SaaS, configuração legal governamental e auditoria de ações.</p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="text-lg font-bold text-slate-800 mb-2 flex items-center gap-2">
-                  <ShieldCheck size={20} className="text-primary-500" />
-                  Auditoria Interna (LogViewer)
-                </h3>
-                <p className="text-sm text-slate-600">Registra de modo imutável todos os deletes, edições sensíveis e reaberturas de folha. Acesse no menu "Auditoria".</p>
-              </section>
-
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-                <h3 className="text-lg font-bold text-slate-800 mb-2 flex items-center gap-2">
-                  <Calculator size={20} className="text-primary-500" />
-                  Parâmetros Legais (Tabelas)
-                </h3>
-                <p className="text-sm text-slate-600">Acesse <strong>Configurações {'>'} Parâmetros Legais</strong> para atualizar as faixas de IRRF (tabela progressiva), alíquotas do INSS e salário mínimo sempre que a lei mudar, sem esperar por atualizações de software.</p>
-              </section>
-              
-              <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm md:col-span-2">
-                <h3 className="text-lg font-bold text-slate-800 mb-2 flex items-center gap-2">
-                  <Activity size={20} className="text-primary-500" />
-                  Transmissão eSocial e SST
-                </h3>
-                <p className="text-sm text-slate-600">A interface de mensageria aguarda o XML gerado pelo backend. As admissões (S-2200), folhas fechadas (S-1200) e desligamentos (S-2299) serão enfileirados nos Dashboards correspondentes e exibirão os Recibos de Entrega assim que validados pelo Governo.</p>
-              </section>
-            </div>
-          </div>
-        );
-
-      default:
-        return null;
-    }
-  };
+  // Filtro do Glossário
+  const filteredGlossary = useMemo(() => {
+    if (!searchTerm.trim()) return GLOSSARY_TERMS;
+    const term = searchTerm.toLowerCase();
+    return GLOSSARY_TERMS.filter(g => 
+      g.acronym.toLowerCase().includes(term) || 
+      g.term.toLowerCase().includes(term) ||
+      g.definition.toLowerCase().includes(term) ||
+      g.category.toLowerCase().includes(term)
+    );
+  }, [searchTerm]);
 
   return (
-    <div className="max-w-[1400px] mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500 h-[calc(100vh-8rem)] flex flex-col">
+    <div className="max-w-[1400px] mx-auto space-y-6">
       
-      {/* Header */}
-      <div className="flex items-center gap-4 mb-8 shrink-0">
-        <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center text-white shadow-lg shadow-primary-500/30">
-          <BookOpen size={24} />
-        </div>
-        <div>
-          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight font-display">Portal de Conhecimento</h1>
-          <p className="text-slate-500 text-sm mt-1">Navegue pelas categorias para entender a arquitetura e fluxos operacionais.</p>
+      {/* Banner Principal com Busca */}
+      <div className="bg-gradient-to-r from-slate-900 via-primary-950 to-slate-900 rounded-3xl p-6 sm:p-10 text-white shadow-xl relative overflow-hidden">
+        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-primary-500/10 rounded-full blur-3xl pointer-events-none" />
+        
+        <div className="max-w-2xl space-y-3 relative z-10">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary-500/20 text-primary-300 text-xs font-semibold border border-primary-500/30">
+            <Sparkles size={14} /> Base de Conhecimento coupleRH v2.0
+          </div>
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight font-display">
+            Como podemos ajudar você hoje?
+          </h1>
+          <p className="text-slate-300 text-sm leading-relaxed">
+            Guias completos de processos, roteiros passo a passo de folha e respostas imediatas para o seu Departamento Pessoal.
+          </p>
+
+          {/* Campo de Pesquisa */}
+          <div className="pt-2 relative">
+            <Search className="absolute left-4 top-5 text-slate-400" size={18} />
+            <input
+              type="text"
+              placeholder="Pesquise por rotinas: folha, admissão, ponto, sindicatos, eSocial, PWA..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-12 pr-4 py-3.5 bg-white/10 hover:bg-white/15 focus:bg-white text-white focus:text-slate-900 placeholder:text-slate-400 rounded-2xl text-sm border border-white/20 focus:outline-none focus:ring-4 focus:ring-primary-500/30 transition-all shadow-inner"
+            />
+          </div>
         </div>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-8 flex-1 min-h-0 pb-4">
-        
-        {/* Sidebar Navigation */}
-        <div className="w-full md:w-80 flex-shrink-0 flex flex-col gap-2 overflow-y-auto pr-2 custom-scrollbar">
-          {CATEGORIES.map((cat) => {
-            const isActive = activeCategory === cat.id;
+      {/* Navegação entre Abas de Ajuda */}
+      <div className="border-b border-slate-200">
+        <nav className="flex space-x-3 overflow-x-auto pb-px">
+          {[
+            { id: 'modulos', label: '7 Módulos do Sistema', icon: BookOpen },
+            { id: 'playbooks', label: 'Playbooks Passo a Passo', icon: PlayCircle },
+            { id: 'glossario', label: `Glossário Trabalhista (${filteredGlossary.length})`, icon: BookMarked },
+            { id: 'faq', label: `Perguntas Frequentes (${filteredFaqs.length})`, icon: HelpCircle },
+            { id: 'suporte', label: 'Canais de Suporte & Links Legais', icon: LifeBuoy },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
             return (
               <button
-                key={cat.id}
-                onClick={() => setActiveCategory(cat.id)}
-                className={`flex items-start gap-4 p-4 rounded-xl text-left transition-all duration-200 cursor-pointer ${
-                  isActive 
-                  ? 'bg-white border-primary-200 shadow-md border shadow-primary-500/5 ring-1 ring-primary-500/20' 
-                  : 'bg-transparent border-transparent hover:bg-white/60 border hover:border-slate-200'
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id as any)}
+                className={`flex items-center gap-2 py-3 px-4 border-b-2 font-semibold text-sm whitespace-nowrap transition-colors cursor-pointer ${
+                  isActive
+                    ? 'border-primary-600 text-primary-600 bg-primary-50/50 rounded-t-xl'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
                 }`}
               >
-                <div className={`mt-0.5 shrink-0 ${isActive ? 'text-primary-600' : 'text-slate-400'}`}>
-                  <cat.icon size={22} strokeWidth={isActive ? 2.5 : 2} />
-                </div>
-                <div className="flex-1">
-                  <h3 className={`font-bold text-sm ${isActive ? 'text-primary-700' : 'text-slate-700'}`}>
-                    {cat.label}
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                    {cat.desc}
-                  </p>
-                </div>
-                {isActive && (
-                  <div className="shrink-0 self-center">
-                    <ChevronRight size={16} className="text-primary-500" />
-                  </div>
-                )}
+                <Icon size={17} className={isActive ? 'text-primary-600' : 'text-slate-400'} />
+                <span>{tab.label}</span>
               </button>
-            )
+            );
           })}
-        </div>
-
-        {/* Content Area */}
-        <div className="flex-1 bg-white/50 backdrop-blur-sm rounded-2xl border border-white p-6 shadow-sm overflow-y-auto">
-          {renderContent()}
-        </div>
-
+        </nav>
       </div>
+
+      {/* Conteúdo das Abas */}
+      <div className="pt-2">
+        {/* ABA 1: Módulos do Sistema */}
+        {activeTab === 'modulos' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {[
+              {
+                icon: Users,
+                title: '1. Colaboradores & Admissão',
+                desc: 'Quadro de contratos ativos, admissão digital self-service via link, movimentações contratuais e desligamentos.',
+                route: '/colaboradores',
+                color: 'text-blue-600 bg-blue-50 border-blue-200',
+              },
+              {
+                icon: Building2,
+                title: '2. Estrutura Organizacional',
+                desc: 'Empresas, filiais, departamentos, setores, centros de custo, cargos com CBO, lotações e convenções sindicais (CCT).',
+                route: '/organizacao',
+                color: 'text-indigo-600 bg-indigo-50 border-indigo-200',
+              },
+              {
+                icon: Watch,
+                title: '3. Ponto & Jornadas',
+                desc: 'Auditoria de arquivos AFD/REP, espelho mensal, conciliação de tolerâncias, banco de horas, escalas e feriados.',
+                route: '/ponto',
+                color: 'text-amber-600 bg-amber-50 border-amber-200',
+              },
+              {
+                icon: Calculator,
+                title: '4. Folha de Pagamento',
+                desc: 'Motor de cálculo com apuração progressiva de INSS, IRRF, FGTS, férias individuais/coletivas, afastamentos e holerites.',
+                route: '/folha',
+                color: 'text-emerald-600 bg-emerald-50 border-emerald-200',
+              },
+              {
+                icon: FolderLock,
+                title: '5. Central de Documentos',
+                desc: 'Cofre digital com verificação criptográfica por SHA-256, recepção de comprovantes de admissão e modelos contratuais.',
+                route: '/documentos',
+                color: 'text-purple-600 bg-purple-50 border-purple-200',
+              },
+              {
+                icon: Network,
+                title: '6. Exportações & Integrações',
+                desc: 'Monitor de mensageria do eSocial governamental, eventos de SST (S-2210, S-2220, S-2240) e integração contábil com ERP.',
+                route: '/integracoes',
+                color: 'text-rose-600 bg-rose-50 border-rose-200',
+              },
+            ].map((module, idx) => {
+              const Icon = module.icon;
+              return (
+                <div 
+                  key={idx}
+                  className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between"
+                >
+                  <div className="space-y-3">
+                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center border ${module.color}`}>
+                      <Icon size={24} />
+                    </div>
+                    <h3 className="font-extrabold text-slate-900 text-base font-display">
+                      {module.title}
+                    </h3>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      {module.desc}
+                    </p>
+                  </div>
+                  <div className="pt-4 mt-4 border-t border-slate-100">
+                    <a
+                      href={module.route}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-600 hover:text-primary-800 transition-colors"
+                    >
+                      Acessar módulo <ArrowRight size={14} />
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ABA 2: Playbooks Passo a Passo */}
+        {activeTab === 'playbooks' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Lista Lateral de Playbooks */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
+                Roteiros Práticos
+              </h3>
+              {PLAYBOOKS.map((p) => {
+                const isSelected = selectedPlaybook.id === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => setSelectedPlaybookId(p.id)}
+                    className={`w-full text-left p-4 rounded-xl border transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-white border-primary-500 shadow-md ring-1 ring-primary-500/20'
+                        : 'bg-white/60 border-slate-200 hover:bg-white hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-primary-600 mb-1">
+                      <span>{p.category}</span>
+                      <span className="text-slate-400 font-normal">{p.duration}</span>
+                    </div>
+                    <h4 className="font-bold text-slate-900 text-sm">
+                      {p.title}
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-1 line-clamp-2">
+                      {p.summary}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Visualizador do Roteiro Selecionado */}
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6">
+              <div className="border-b border-slate-100 pb-4">
+                <span className="text-xs font-bold text-primary-600 bg-primary-50 px-2.5 py-1 rounded-md">
+                  {selectedPlaybook.category}
+                </span>
+                <h2 className="text-xl font-extrabold text-slate-900 font-display mt-2">
+                  {selectedPlaybook.title}
+                </h2>
+                <p className="text-sm text-slate-500 mt-1">
+                  {selectedPlaybook.summary}
+                </p>
+              </div>
+
+              {/* Steps */}
+              <div className="space-y-6 relative before:absolute before:inset-0 before:left-3.5 before:w-0.5 before:bg-slate-200">
+                {selectedPlaybook.steps.map((step, idx) => (
+                  <div key={idx} className="relative flex items-start gap-4 pl-1">
+                    <div className="w-6 h-6 rounded-full bg-primary-600 text-white font-bold text-xs flex items-center justify-center shrink-0 z-10 ring-4 ring-white">
+                      {idx + 1}
+                    </div>
+                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 flex-1 space-y-2">
+                      <h4 className="font-bold text-slate-900 text-sm">
+                        {step.title}
+                      </h4>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {step.description}
+                      </p>
+                      {step.route && (
+                        <a
+                          href={step.route}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-primary-600 hover:text-primary-800 mt-1"
+                        >
+                          Ir para esta tela <ChevronRight size={13} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ABA GLOSSÁRIO: Dicionário Trabalhista & eSocial */}
+        {activeTab === 'glossario' && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6">
+            <div className="border-b border-slate-100 pb-4">
+              <h3 className="text-lg font-bold text-slate-900">
+                Glossário Trabalhista, Previdenciário & eSocial
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Mini dicionário com os termos técnicos, siglas de eventos e normas mais recorrentes do Departamento Pessoal.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-1">
+              {filteredGlossary.map((g, idx) => (
+                <div
+                  key={idx}
+                  className="bg-slate-50/70 hover:bg-slate-50 border border-slate-200 rounded-xl p-4 transition-all flex flex-col justify-between space-y-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-black text-sm text-primary-700 bg-primary-100/70 px-2 py-0.5 rounded">
+                        {g.acronym}
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-white border border-slate-200 px-2 py-0.5 rounded">
+                        {g.category}
+                      </span>
+                    </div>
+                    <h4 className="font-bold text-slate-900 text-sm">
+                      {g.term}
+                    </h4>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      {g.definition}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {filteredGlossary.length === 0 && (
+              <div className="text-center py-8 text-slate-500 text-sm">
+                Nenhum termo do glossário encontrado para "{searchTerm}".
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ABA 3: FAQ */}
+        {activeTab === 'faq' && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Perguntas e Respostas Frequentes
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tire dúvidas imediatas sobre o funcionamento do sistema e regras de negócio.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 pt-2">
+              {filteredFaqs.map((faq, idx) => {
+                const isOpen = openFaqIndex === idx;
+                return (
+                  <div
+                    key={idx}
+                    className="border border-slate-200 rounded-xl overflow-hidden transition-all"
+                  >
+                    <button
+                      onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
+                      className="w-full flex items-center justify-between p-4 text-left font-bold text-sm text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Lightbulb size={16} className={isOpen ? 'text-primary-600' : 'text-slate-400'} />
+                        {faq.question}
+                      </span>
+                      <ChevronDown
+                        size={16}
+                        className={`text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div className="p-4 pt-1 border-t border-slate-100 bg-slate-50/50 text-xs text-slate-600 leading-relaxed animate-fade-in">
+                        {faq.answer}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {filteredFaqs.length === 0 && (
+                <div className="text-center py-8 text-slate-500 text-sm">
+                  Nenhuma pergunta encontrada para o termo "{searchTerm}".
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ABA 4: Suporte & Links Legais */}
+        {activeTab === 'suporte' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div className="w-12 h-12 rounded-xl bg-primary-50 text-primary-600 flex items-center justify-center">
+                <LifeBuoy size={24} />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-base">
+                  Canais Oficiais de Suporte
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Atendimento especializado para configurações avançadas, migração de dados e homologação da VPS.
+                </p>
+              </div>
+              <div className="space-y-2 pt-2 text-xs">
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">Equipe Técnica DP:</span>
+                  <span className="font-bold text-slate-800">suporte@couplerh.com.br</span>
+                </div>
+                <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
+                  <span className="text-slate-500 font-medium">Horário de Atendimento:</span>
+                  <span className="font-bold text-slate-800">Segunda a Sexta, 08h às 18h</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+              <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <CheckCircle2 size={24} />
+              </div>
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-base">
+                  Parâmetros e Legislação Vigente
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Atalhos diretos para as tabelas oficiais e manuais de orientação governamentais.
+                </p>
+              </div>
+              <div className="space-y-2 pt-2">
+                <a
+                  href="/configuracoes/tabelas-legais"
+                  className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-100 flex items-center justify-between text-xs font-semibold text-slate-700 transition-colors"
+                >
+                  <span>Tabelas de INSS, IRRF e Salário Mínimo</span>
+                  <ChevronRight size={14} className="text-slate-400" />
+                </a>
+                <a
+                  href="https://www.gov.br/esocial/pt-br/documentacao-tecnica"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="p-3 bg-slate-50 hover:bg-slate-100 rounded-xl border border-slate-100 flex items-center justify-between text-xs font-semibold text-slate-700 transition-colors"
+                >
+                  <span>Manual de Orientação do eSocial (MOS)</span>
+                  <ExternalLink size={14} className="text-slate-400" />
+                </a>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
     </div>
   );
 }

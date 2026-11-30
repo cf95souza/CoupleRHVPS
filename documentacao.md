@@ -23,6 +23,19 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
 - **04/09/2026**: Inicialização do projeto, criação dos artefatos básicos de gestão (fase.md, documentacao.md, database.md), e definição da stack tecnológica (React + Supabase + Vercel).
 
 ## Histórico de Alterações
+- **29/11/2026 - FASE V11 — Resolução Completa da Triagem de Erros em Produção (VPS Oracle), Consolidação Arquitetural em 7 Módulos Enterprise & Homologação**:
+  - **Triagem Completa de Produção (BUG-01 a BUG-19, FEAT-UX-01, FEAT-UX-02, FEAT-PWA-01)**:
+    - **BUG-01 a BUG-07 (Autenticação e Cadastros Base)**: Login 401 resolvido com payload dual e leitura de erro amigável. Subqueries JSON automatizadas com `json_build_object` e interpretação de filtros multi-tenant (`__or` com `.is.null` e UUIDs) em `/departamentos`, `/setores`, `/centros-de-custo`, `/lotacoes`, `/cargos` e `/tipos-de-contrato`.
+    - **BUG-08 a BUG-10 (UI e Listagem de Funcionários)**: Ajuste de classes de escala Tailwind (`primary-600`) em sindicatos, correção de contexto de empilhamento de modais com `createPortal(..., document.body)` em admissões, e subquery de `people` com mapeamento de `contracts` em funcionários.
+    - **BUG-11 a BUG-16 (Mapeamento de Tabelas, Folha e Ponto)**: Implementação do dicionário `TABLE_ALIASES` no `dataBridgeRoutes.ts` (`employment_contracts ➔ contracts`, `time_daily_summary ➔ time_punch_daily_summaries`, `payroll_rubrics ➔ rubrics`, `work_schedules ➔ work_shifts`, `vacation_vesting_periods ➔ vacation_periods`, `afd_files ➔ stored_files`, `audit_logs_view ➔ audit_logs`). Algoritmo `stripNestedRelations` por profundidade de parênteses tratando selects de múltiplos níveis em holerites emitidos e eventos variáveis. Suporte a operadores `__gte`, `__lte`, `__is=null` e compatibilidade de colunas (`period_id ➔ payroll_period_id`, `amount ➔ manual_value`, `is_active ➔ status = 'ACTIVE'`).
+    - **BUG-17 a BUG-19 (Rotas REST, Segurança e Cofre de Documentos)**: Endpoint `GET /api/v1/payroll/periods` declarado e registrado na API Fastify para atendimento de contabilidade e eSocial. Expansão de `ALLOWED_TABLES` com `sst_health_exams`, `worker_personal_documents`, `document_templates`, `audit_logs`, `tenant_settings`, `legal_versions` e `rubrics`. Suporte nativo ao operador nulo `__is=null` no cofre digital.
+    - **FEAT-UX-01**: Central de Processamento de Folha de Pagamento em 4 Etapas Visíveis (Stepper), Checklist Pré-Cálculo (`PrePayrollAuditModal`), Cards de Resumo Global (Bruto, Descontos, Líquido, FGTS Digital), Comparativo Mês a Mês, Simulador What-If e Memória de Cálculo Completa.
+    - **FEAT-UX-02**: Central de Ajuda enriquecida com 4 Playbooks interativos (Admissão, Ponto, Folha e Férias), barra de busca instantânea (fuzzy search), FAQ dinâmico com accordions e Glossário Trabalhista & eSocial.
+    - **FEAT-PWA-01**: Detecção inteligente de modo standalone PWA, captura de `beforeinstallprompt` para Android/Chrome, guia passo a passo ilustrado para iOS/Safari, e controle de frequência via `localStorage` no Portal do Colaborador.
+  - **Validação e Qualidade de Código**:
+    - `@couplerh/payroll-core`: 29 arquivos / 127 testes unitários 100% aprovados (100% GREEN).
+    - Monorepo completo (`@couplerh/api`, `@couplerh/core`, `@couplerh/web`): Compilação de produção com 0 erros via `npm run build`.
+
 - **27/11/2026 - FASE V10 — Excelência Operacional, BI Executivo, Admissão Digital Self-Service & Conclusão do Sistema (ENT-01 a ENT-05)**:
   - **ENT-01: Motor Real de Notificações, Alertas & Sininho no Header**:
     - **Banco de Dados (Migration `0045_notifications_and_alerts_engine.sql`)**: Tabela `public.user_notifications` sob RLS estrito `ENABLE`+`FORCE` e triggers de auditoria imutável.
@@ -1461,3 +1474,47 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - **Bloqueio de Deprecação no Legado**: Implementada resposta HTTP 410 (`DEPRECATED_LEGACY_ENGINE`) nas Edge Functions legadas (`supabase/functions/payroll-engine` e `termination-engine`) para impedir chamadas descontinuadas com `variableAverages = 0` ou duplicidade de FGTS.
   - **Correção da Dedução DCTFWeb 13º Maternidade**: Denominador ajustado para 360 dias civis/comerciais (IN RFB nº 2.110/2022 Art. 227 e Decreto nº 3.048/1999 Art. 96), garantindo que admitidas no curso do ano recebam proporção correta sem superestimar a dedução previdenciária.
   - **Complementação Súmula nº 46 do TST (Acidente de Trabalho)**: Migration `0044_thirteenth_work_accident_sumula_46.sql` criando coluna `leaves.inss_annual_bonus_amount`, rubrica `607` (provento tributável de complemento) e rubrica `609` (abono anual do INSS), permitindo calcular e lançar automaticamente a complementação patronal caso `(13º Empresa + Abono INSS) < 13º Integral`.
+
+---
+
+### 46. FASE V11: Consolidação Arquitetural Enterprise (Padrão TOTVS / Apdata / Senior), Desacoplamento Usuário x Empresa e Estabilização Integral da VPS
+
+- **Data de Conclusão**: 29/11/2026.
+- **Objetivo Central**:
+  - Eliminar todos os erros 403 Forbidden, 500 Internal Server Error e 404 Not Found identificados nos testes em produção na Oracle VPS.
+  - Desacoplar a dependência rígida de empresa única no perfil do usuário, viabilizando usuários sem empresa vinculada com tela de bloqueio graciosa (`PendingCompanyAssignment.tsx`) e delegação autônoma de criação de usuários para o Gestor do RH.
+  - Consolidar ~30 telas CRUD legadas herdadas da arquitetura Supabase em **7 Módulos Integrados Orientados a Processos de DP** com navegação por abas (`?tab=...`), similar aos ERPs enterprise do mercado (TOTVS Microsiga Protheus, Senior Sistemas e Apdata).
+  - Entregar melhorias de experiência: Detecção automática de PWA Mobile no `/portal` com modal de instalação e Central de Ajuda interativa com playbooks operacionais passo a passo, FAQ e busca inteligente.
+
+- **Principais Entregas Técnicas**:
+  1. **Estabilização da Camada Data Bridge Fastify (`apps/api/src/modules/data/dataBridgeRoutes.ts`)**:
+     - Mapeamento bidirecional de aliases legados (`employment_contracts` ➔ `contracts`, `time_daily_summary` ➔ `time_punch_daily_summaries`, `payroll_rubrics` ➔ `rubrics`, `work_schedules` ➔ `work_shifts`, `vacation_vesting_periods` ➔ `vacation_periods`, `audit_logs_view` ➔ `audit_logs`, `afd_files` ➔ `stored_files`).
+     - Inclusão em `ALLOWED_TABLES` das tabelas que geravam 403: `legal_versions`, `sst_health_exams`, `worker_personal_documents`, `document_templates`, `tenant_settings`, `stored_files`.
+     - Parser e subqueries JSON para relacionamentos embutidos (`companies`, `people`, `workers`, `employment_contracts`, `payroll_rubrics`, `departments`, `positions`), eliminando quebras de SQL por colunas inexistentes na tabela pai.
+     - Suporte nativo a operadores compostos na URL: `__or`, `__in`, `__gte`, `__lte`, `__is=null` e `__is_not=null`, além da implementação dos verbos `PATCH` e `DELETE` no Data Bridge.
+  2. **Endpoint Raiz de Períodos da Folha (`apps/api/src/modules/payroll/payrollPeriodRoutes.ts`)**:
+     - Implementação de `GET /periods` com suporte a filtros por `company_id`, `year` e `type`, eliminando o erro 404 em `/contabilidade` e `/esocial`.
+  3. **Desacoplamento Usuário x Empresa**:
+     - Endpoint `GET /api/v1/users/me/companies` retornando apenas as empresas atribuídas ao usuário logado (ou todas se for SuperAdmin ou Gestor com perfil global).
+     - Componente `PendingCompanyAssignment.tsx` renderizado no `DashboardLayout.tsx` quando `!hasAssignedCompany`, interrompendo disparos de queries inválidas.
+  4. **Unificação dos 7 Módulos em Abas por Processos**:
+     - **Painel Geral** (`/dashboard`): Dashboard executivo e métricas corporativas.
+     - **Colaboradores & Admissão** (`/colaboradores`): Hub unificado com abas para Quadro Geral (`EmployeesList`), Admissão Digital (`AdmissionManagement`), Movimentações Contratuais (`Movements`) e Desligamentos (`TerminationsList`).
+     - **Estrutura Organizacional** (`/organizacao`): Hub unificado com abas para Empresas/Filiais, Departamentos, Setores, Centros de Custo, Cargos com CBO, Lotações, Tipos de Contrato e Sindicatos/CCT.
+     - **Ponto & Jornadas** (`/ponto`): Hub unificado com abas para Gestão Diária/AFD (`TimeManagement`), Espelho & Fechamento (`Timesheet`), Aprovações da Equipe (`ManagerApprovals`), Jornadas de Trabalho (`WorkSchedulesList`) e Feriados (`HolidaysList`).
+     - **Folha de Pagamento** (`/folha`): Hub unificado com abas para Motor de Cálculo em 4 etapas (`PayrollCalculations`), Lançamentos Variáveis (`PayrollEvents`), Holerites (`Payslips`), Férias (`VacationsList`), Afastamentos (`LeavesList`), Benefícios (`BenefitsList`), Rubricas & Regras (`PayrollRubrics`) e Relatórios Analíticos (`PayrollReports`).
+     - **Central de Documentos** (`/documentos`): Hub unificado com abas para Cofre Digital & Assinaturas (`SignaturesVault`), Recepção/Auditoria de Documentos (`PersonalDocsInbox`) e Modelos de Documentos (`Templates`).
+     - **Exportações & Integrações** (`/integracoes`): Hub unificado com abas para eSocial Governamental (`ESocialDashboard`), Saúde e Segurança no Trabalho SST (`SstDashboard`) e Contabilidade/ERP (`AccountingHub`).
+  5. **Correções Pontuais de Interface (BUG-08 e BUG-09)**:
+     - Em `UnionsList.tsx`: Ajustadas classes de botão Tailwind de `bg-primary` para `bg-primary-600 hover:bg-primary-700`, tornando o texto visível e com contraste adequado.
+     - Em `AdmissionManagement.tsx`: Modais de Admissão Digital encapsulados via `createPortal(..., document.body)`, eliminando cortes no backdrop decorrentes de container com animação CSS `animate-fade-up`.
+  6. **Detecção PWA e Modal Mobile (`/portal` — FEAT-PWA-01)**:
+     - Hook `usePwaInstall.ts` com detecção de standalone, plataforma (Android/iOS) e captura de `beforeinstallprompt`.
+     - Componente `PwaInstallPrompt.tsx` com banner responsivo, disparo de instalação nativa no Android e passo a passo ilustrado para Safari no iPhone.
+  7. **Central de Ajuda Interativa (`/ajuda` — FEAT-UX-02)**:
+     - Barra de busca dinâmica, guias sequenciais (playbooks operacionais com deep-linking), acordeom de FAQ e canais oficiais de suporte técnico e parâmetros legais.
+
+- **Status de Homologação**:
+  - Compilação total do Monorepo (`npm run build`): **100% de sucesso (0 erros)**.
+  - Testes do Core da Folha (`@couplerh/payroll-core`): **29 arquivos de teste / 127 testes aprovados (100% GREEN)**.
+  - Todos os arquivos e rotas validados localmente; ambiente pronto para sincronização com a VPS quando autorizado pelo usuário.

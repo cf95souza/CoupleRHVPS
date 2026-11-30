@@ -202,7 +202,7 @@ async function executeRequest<T>(
           refreshErrData = await refreshResponse.json();
         } catch {}
         throw new ApiError(
-          refreshErrData?.message || 'Sessão expirada. Faça login novamente.',
+          refreshErrData?.message || refreshErrData?.error || 'Sessão expirada. Faça login novamente.',
           refreshResponse.status,
           refreshErrData,
           'SESSION_EXPIRED'
@@ -243,7 +243,7 @@ async function executeRequest<T>(
   }
 
   throw new ApiError(
-    errorData?.message || `Erro na requisição: ${response.statusText}`,
+    errorData?.message || errorData?.error || `Erro na requisição: ${response.statusText}`,
     response.status,
     errorData,
     errorData?.code

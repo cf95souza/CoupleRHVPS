@@ -46,6 +46,7 @@ import { DocumentComplianceService } from "../../services/documents/documentComp
 import { VacationReceiptService } from "../../services/vacations/vacationReceiptService";
 import { DocumentGeneratorService, type VacationReceiptSnapshot } from "../../services/documents/documentGeneratorService";
 import { LgpdPrivacyModal } from "../../components/security/LgpdPrivacyModal";
+import { PwaInstallPrompt } from "../../components/PwaInstallPrompt";
 
 // ── Types ──
 interface EmployeeAuth {
@@ -2810,6 +2811,9 @@ export default function EmployeePortal() {
           employeeCpf={profile?.cpf || ''}
         />
       )}
+
+      {/* Modal / Banner de Instalação PWA no Mobile */}
+      <PwaInstallPrompt />
     </div>
   );
 }
