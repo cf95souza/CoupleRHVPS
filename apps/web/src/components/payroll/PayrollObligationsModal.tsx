@@ -107,7 +107,18 @@ export const PayrollObligationsModal: React.FC<PayrollObligationsModalProps> = (
         includeAlimony: true,
       });
       setCnabData(next);
-      toast.success(`Remessa CNAB 240 (${selectedBankCode}) gerada no servidor com ${next.totalEmployees} empregado(s) e ${next.alimonyCount || 0} pensionista(s).`);
+      if (next.cnabContent) {
+        const blob = new Blob([next.cnabContent], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = next.fileName || `FOLHA_CNAB240_${periodLabel.replace(/\D/g, '')}.rem`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+      toast.success(`Remessa CNAB 240 (${selectedBankCode}) gerada e download iniciado (${next.totalEmployees} empregado(s), ${next.alimonyCount || 0} pensionista(s)).`);
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao gerar remessa CNAB 240.');
     }

@@ -72,7 +72,11 @@ const ALLOWED_TABLES = new Set([
   'tenants',
   'tenant_users',
   'tenant_settings',
+  'roles',
+  'permissions',
+  'role_permissions',
   'audit_logs',
+  'audit_logs_view',
 ]);
 
 const ALLOWED_RPC = new Set([
@@ -429,6 +433,22 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       );
     }
 
+    // 12. Relação com permissions (para role_permissions)
+    if (lowerSelect.includes('permissions') && resolvedTable !== 'permissions') {
+      selectColumns.push(
+        `(SELECT json_build_object(
+            'id', perm.id,
+            'name', perm.name,
+            'slug', perm.slug,
+            'module', COALESCE(perm.module, perm.category),
+            'category', perm.category,
+            'description', perm.description
+          )
+          FROM public.permissions perm
+          WHERE perm.id = (to_jsonb("root".*) ->> 'permission_id')::uuid) AS permissions`
+      );
+    }
+
     // Extrai e traduz filtros da query
     const conditions: string[] = [];
     const values: any[] = [];
@@ -568,20 +588,37 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       idx++;
     }
 
-    // Ordenação
+    // Ordenação (suporta 1 ou múltiplas colunas separadas por vírgula, ex.: "module, name:asc")
     let orderByClause = '';
     if (query.order && typeof query.order === 'string') {
-      const [orderCol, orderDir] = query.order.split(':');
-      const cleanCol = (orderCol || '').replace(/[^a-zA-Z0-9_]/g, '');
-      const cleanDir = orderDir?.toLowerCase() === 'desc' ? 'DESC' : 'ASC';
-      if (cleanCol) {
-        if (resolvedTable === 'vacation_periods' && cleanCol === 'start_date') {
-          orderByClause = `ORDER BY COALESCE("root"."start_date", "root"."acquisition_start") ${cleanDir}`;
-        } else if (resolvedTable === 'vacation_periods' && cleanCol === 'end_date') {
-          orderByClause = `ORDER BY COALESCE("root"."end_date", "root"."acquisition_end") ${cleanDir}`;
-        } else {
-          orderByClause = `ORDER BY "root"."${cleanCol}" ${cleanDir}`;
+      const lastColonIdx = query.order.lastIndexOf(':');
+      let defaultDir = 'ASC';
+      let colsRaw = query.order;
+      if (lastColonIdx !== -1 && !query.order.slice(lastColonIdx + 1).includes(',')) {
+        const possibleDir = query.order.slice(lastColonIdx + 1).trim().toLowerCase();
+        if (possibleDir === 'desc' || possibleDir === 'asc') {
+          defaultDir = possibleDir === 'desc' ? 'DESC' : 'ASC';
+          colsRaw = query.order.slice(0, lastColonIdx);
         }
+      }
+
+      const orderParts: string[] = [];
+      for (const rawPart of colsRaw.split(',')) {
+        const [partCol, partDir] = rawPart.trim().split(':');
+        const cleanCol = (partCol || '').replace(/[^a-zA-Z0-9_]/g, '');
+        const cleanDir = partDir ? (partDir.trim().toLowerCase() === 'desc' ? 'DESC' : 'ASC') : defaultDir;
+        if (cleanCol) {
+          if (resolvedTable === 'vacation_periods' && cleanCol === 'start_date') {
+            orderParts.push(`COALESCE("root"."start_date", "root"."acquisition_start") ${cleanDir}`);
+          } else if (resolvedTable === 'vacation_periods' && cleanCol === 'end_date') {
+            orderParts.push(`COALESCE("root"."end_date", "root"."acquisition_end") ${cleanDir}`);
+          } else {
+            orderParts.push(`"root"."${cleanCol}" ${cleanDir}`);
+          }
+        }
+      }
+      if (orderParts.length > 0) {
+        orderByClause = `ORDER BY ${orderParts.join(', ')}`;
       }
     }
 

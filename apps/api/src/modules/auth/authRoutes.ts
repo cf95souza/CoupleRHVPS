@@ -397,6 +397,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const factors = await mfaService.listFactors(request.user!.sub);
     return {
       success: true,
+      aal: request.user!.aal || 'aal1',
       factors,
     };
   });

@@ -794,39 +794,103 @@ export const apiClient = {
       async listFactors(): Promise<{ data: { all: any[]; totp: any[] }; error: any }> {
         try {
           const res = await apiClient.get<any>('/api/v1/auth/mfa/factors');
-          return { data: res, error: null };
+          const rawFactors = Array.isArray(res?.factors)
+            ? res.factors
+            : Array.isArray(res?.totp)
+              ? res.totp
+              : [];
+          const normalized = rawFactors.map((f: any) => ({
+            id: f.id,
+            friendly_name: f.friendly_name || f.friendlyName || 'Aplicativo Autenticador',
+            factor_type: f.factor_type || f.factorType || 'totp',
+            status: f.status || (f.verified_at ? 'verified' : 'unverified'),
+            created_at: f.created_at || f.createdAt || new Date().toISOString(),
+            updated_at: f.updated_at || f.updatedAt || f.created_at || new Date().toISOString(),
+          }));
+          return {
+            data: {
+              all: normalized,
+              totp: normalized.filter((f: any) => f.factor_type === 'totp'),
+            },
+            error: null,
+          };
         } catch (err: any) {
           return { data: { all: [], totp: [] }, error: err };
         }
       },
-      async enroll(): Promise<{ data: any; error: any }> {
+      async getAuthenticatorAssuranceLevel(): Promise<{
+        data: { currentLevel: 'aal1' | 'aal2'; nextLevel: 'aal1' | 'aal2' };
+        error: any;
+      }> {
         try {
-          const res = await apiClient.post<any>('/api/v1/auth/mfa/enroll');
+          const res = await apiClient.get<any>('/api/v1/auth/mfa/factors');
+          const factors = Array.isArray(res?.factors) ? res.factors : [];
+          const hasVerified = factors.some((f: any) => f.status === 'verified');
+          const currentLevel = (res?.aal === 'aal2' ? 'aal2' : 'aal1') as 'aal1' | 'aal2';
+          const nextLevel = (hasVerified ? 'aal2' : 'aal1') as 'aal1' | 'aal2';
+          return {
+            data: { currentLevel, nextLevel },
+            error: null,
+          };
+        } catch (err: any) {
+          return {
+            data: { currentLevel: 'aal1', nextLevel: 'aal1' },
+            error: err,
+          };
+        }
+      },
+      async enroll(_params?: { factorType?: string; friendlyName?: string }): Promise<{ data: any; error: any }> {
+        try {
+          const res = await apiClient.post<any>('/api/v1/auth/mfa/enroll', _params || {});
+          const normalized = {
+            ...res,
+            id: res?.factorId || res?.id,
+            totp: res?.totp || {
+              qr_code: res?.qrCodeSvg || res?.qr_code || '',
+              secret: res?.secret || '',
+              uri: res?.otpauthUri || res?.uri || '',
+            },
+          };
+          return { data: normalized, error: null };
+        } catch (err: any) {
+          return { data: null, error: err };
+        }
+      },
+      async verify(params: { factorId?: string; factor_id?: string; challengeId?: string; code: string }): Promise<{ data: any; error: any }> {
+        try {
+          const factorId = params.factorId || params.factor_id;
+          const res = await apiClient.post<any>('/api/v1/auth/mfa/verify', {
+            factorId,
+            code: params.code,
+          });
+          if (res?.accessToken) {
+            apiClient.setAccessToken(res.accessToken);
+          }
           return { data: res, error: null };
         } catch (err: any) {
           return { data: null, error: err };
         }
       },
-      async verify(params: { factor_id: string; code: string }): Promise<{ data: any; error: any }> {
+      async challenge(params: { factorId?: string; code?: string; recovery_code?: string }): Promise<{ data: any; error: any }> {
         try {
-          const res = await apiClient.post<any>('/api/v1/auth/mfa/verify', params);
-          return { data: res, error: null };
-        } catch (err: any) {
-          return { data: null, error: err };
-        }
-      },
-      async challenge(params: { code?: string; recovery_code?: string }): Promise<{ data: any; error: any }> {
-        try {
+          // Quando invocado no padrão Supabase (challenge antes de verify no setup), o Fastify valida diretamente em /mfa/verify
+          if (params.factorId && !params.code && !params.recovery_code) {
+            return { data: { id: params.factorId }, error: null };
+          }
           const res = await apiClient.post<any>('/api/v1/auth/mfa/challenge', params);
           return { data: res, error: null };
         } catch (err: any) {
           return { data: null, error: err };
         }
       },
-      async unenroll(params: { factor_id: string; current_password: string; code?: string }): Promise<{ data: any; error: any }> {
+      async unenroll(params: { factorId?: string; factor_id?: string; currentPassword?: string; current_password?: string; code?: string }): Promise<{ data: any; error: any }> {
         try {
-          const res = await apiClient.delete<any>(`/api/v1/auth/mfa/${params.factor_id}`, {
-            body: JSON.stringify(params),
+          const id = params.factorId || params.factor_id;
+          const res = await apiClient.delete<any>(`/api/v1/auth/mfa/${id}`, {
+            body: JSON.stringify({
+              currentPassword: params.currentPassword || params.current_password || '',
+              code: params.code || '',
+            }),
           });
           return { data: res, error: null };
         } catch (err: any) {

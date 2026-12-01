@@ -162,18 +162,41 @@ export default function AccountingHub() {
     }
   };
 
+  const triggerCnabDownload = (content?: string, fileName?: string) => {
+    if (!content) {
+      toast.error('Conteúdo do arquivo CNAB 240 indisponível para download.');
+      return;
+    }
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName || `CNAB240_${bankCode}.rem`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
   const handleGenerateCnab = async () => {
     if (!selectedPeriodId) return;
     setLoading(true);
     try {
-      await payrollObligationsService.generateCnab240(selectedPeriodId, {
+      const generated = await payrollObligationsService.generateCnab240(selectedPeriodId, {
         bankCode,
         paymentChannel,
         includeAlimony: true,
       });
       const res = await payrollObligationsService.fetchPeriodCnabRemittances(selectedPeriodId);
       setCnabInfo(res);
-      toast.success('Remessa CNAB 240 (Segmentos A+B + PIX + Pensão) gerada no servidor.');
+      const fileContent = generated?.remittance?.file_content || res?.latest?.file_content;
+      const fileName = generated?.remittance?.file_name || res?.latest?.file_name;
+      if (fileContent) {
+        triggerCnabDownload(fileContent, fileName);
+        toast.success(`Remessa CNAB 240 gerada e download iniciado (${fileName}).`);
+      } else {
+        toast.success('Remessa CNAB 240 gerada com sucesso.');
+      }
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao gerar CNAB 240.');
     } finally {
@@ -521,14 +544,23 @@ export default function AccountingHub() {
 
                   {cnabInfo?.latest && (
                     <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-4 text-xs">
-                      <div>
-                        <strong>Última Remessa:</strong> {cnabInfo.latest.file_name} ·{' '}
-                        <span className="font-mono">Status: {cnabInfo.latest.status}</span> · Total:{' '}
-                        <strong className="font-mono text-emerald-700">{fmt(cnabInfo.latest.total_amount)}</strong>
+                      <div className="space-y-1">
+                        <div>
+                          <strong>Última Remessa:</strong> {cnabInfo.latest.file_name} ·{' '}
+                          <span className="font-mono">Status: {cnabInfo.latest.status}</span> · Total:{' '}
+                          <strong className="font-mono text-emerald-700">{fmt(cnabInfo.latest.total_amount)}</strong>
+                        </div>
+                        <span className="font-mono text-slate-600 block">
+                          Empregados: {cnabInfo.latest.employees_count} | Pensionistas: {cnabInfo.latest.alimony_count}
+                        </span>
                       </div>
-                      <span className="font-mono text-slate-600">
-                        Empregados: {cnabInfo.latest.employees_count} | Pensionistas: {cnabInfo.latest.alimony_count}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => triggerCnabDownload(cnabInfo.latest.file_content, cnabInfo.latest.file_name)}
+                        className="btn-primary flex items-center gap-2 text-xs px-3 py-2"
+                      >
+                        <Download size={14} /> Baixar Arquivo (.rem)
+                      </button>
                     </div>
                   )}
 

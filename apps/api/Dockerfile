@@ -60,6 +60,7 @@ RUN npm ci --omit=dev
 COPY --from=builder /app/packages/payroll-core/dist ./packages/payroll-core/dist
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY --from=builder /app/apps/api/db ./apps/api/db
+COPY docs/modelos-importacao-rh ./docs/modelos-importacao-rh
 
 # Criar pasta de storage com permissões adequadas
 RUN mkdir -p /var/lib/couplerh/storage && chown -R couplerh:couplerh /var/lib/couplerh/storage /app
