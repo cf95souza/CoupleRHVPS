@@ -1126,7 +1126,7 @@ graph TD
 
 ## FASE V12 — DHO (Desenvolvimento Humano & Organizacional), Organograma Vivo com Liderança Compartilhada, Avaliação 360º Executiva e Super-App PWA (Colaborador & Líder)
 
-**Status:** 📋 PLANEJADA / AGUARDANDO APROVAÇÃO PARA INÍCIO  
+**Status:** 🚀 EM ANDAMENTO (1/7 concluído — 01/12/2026)  
 **Objetivo Estratégico:** Elevar o **coupleRH Enterprise** do patamar de ERP de DP/Folha para uma suíte completa de **Gente, Gestão e DHO** (padrão Gupy / Qulture.Rocks / Senior / TOTVS), utilizando um **Organograma Vivo com suporte a Liderança Compartilhada (Multi-Líder)** como espinha dorsal inteligente para:
 1. **Workflows Automáticos de Gestão** (solicitação de férias pelo PWA do colaborador com aprovação pelo(s) líder(es) e visibilidade em tempo real de Banco de Horas e Ponto da equipe).
 2. **Avaliação 360º de Alta Confidencialidade** (ciclos automáticos gerados a partir do Organograma, banco de perguntas customizável, sigilo blindado server-side exclusivo para o Gerente de RH e relatórios executivos de alto impacto para apresentação à Diretoria).
@@ -1252,7 +1252,7 @@ Sugestões adicionais de altíssimo valor percebido integradas ao DHO e ao PWA:
 ### 4. Checklist de Execução da Fase V12 (Pipeline Sequencial)
 
 ```
-[V12-01: Migrations 0059/0060 & RBAC] ➔ [V12-02: APIs DHO, Organograma & Líder]
+[V12-01: Migrations 0061/0062 & RBAC] ➔ [V12-02: APIs DHO, Organograma & Líder]
                   ⬇
 [V12-03: Organograma Visual Interativo] ➔ [V12-04: Ciclos 360º & Perguntas]
                   ⬇
@@ -1261,7 +1261,7 @@ Sugestões adicionais de altíssimo valor percebido integradas ao DHO e ao PWA:
 [V12-07: Pulse Clima, PDI, Kudos & Push] ➔ [Homologação, Testes & Deploy VPS]
 ```
 
-- [ ] **V12-01** — Migrations `0059` (Organograma & Liderança Compartilhada) e `0060` (Avaliação 360º com Sigilo RLS/RBAC)
+- [x] **V12-01** [Concluído em 01/12/2026] — Migrations `0061_dho_org_chart_and_shared_leadership.sql` (`org_units` com trava anti-ciclo, `org_unit_leaders` com `PRIMARY`/`CO_LEADER`/`INTERIM`, `org_unit_members`, `vacation_schedule_approvals` para política `ANY_LEADER`/`ALL_LEADERS` e funções `get_leader_team_worker_ids` / `get_worker_leaders`) e `0062_dho_evaluation_360_engine.sql` (expansão RBAC `DHO_PEOPLE` com 4 permissões `manage_dho`, `view_dho_results`, `approve_team_vacations`, `view_team_time_bank`; 5 tabelas do motor 360º com sigilo absoluto via RLS `ENABLE`+`FORCE` exclusivo para avaliador próprio ou `view_dho_results`; seed idempotente com 24 perguntas corporativas PT-BR e auditoria T29). Validado com 8/8 testes em `v12-01-dho-migrations.test.ts` e aplicado na VPS Oracle.
 - [ ] **V12-02** — APIs Fastify DHO (`/api/v1/dho/*`) e Portal do Líder (`/api/v1/leader/*`) com cálculo de 9-Box, Radar e Banco de Horas da Equipe
 - [ ] **V12-03** — Menu `DHO` e Tela Interativa de Organograma Vivo (Multi-Líder, Co-Liderança e Exportação PNG/PDF)
 - [ ] **V12-04** — Telas de Banco de Perguntas e Gestão de Ciclos 360º (Geração Automática via Organograma + Adesão em Tempo Real)
