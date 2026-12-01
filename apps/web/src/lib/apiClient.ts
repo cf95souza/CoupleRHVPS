@@ -456,8 +456,13 @@ export class QueryBuilder implements PromiseLike<{ data: any; error: any; count?
         const res = await apiClient.post<any>(`/api/v1/data/${this.table}/upsert`, payload);
         result = { data: res?.data ?? res, error: null };
       } else if (this.mutationType === 'delete') {
-        const res = await apiClient.delete<any>(`/api/v1/data/${this.table}`);
-        result = { data: res, error: null };
+        const params = new URLSearchParams();
+        Object.entries(this.filters).forEach(([k, v]) => params.set(k, String(v)));
+        const qs = params.toString();
+        const res = await apiClient.delete<any>(
+          qs ? `/api/v1/data/${this.table}?${qs}` : `/api/v1/data/${this.table}`
+        );
+        result = { data: res?.data ?? res, error: null };
       } else {
         const params = new URLSearchParams();
         params.set('select', this.selectedColumns);

@@ -86,8 +86,8 @@ log "\n${BLUE}[5/6] Reiniciando contêiner da API com zero downtime percebido...
 docker compose build couplerh-api
 docker compose up -d --no-deps couplerh-api
 
-# Recarrega Caddy se necessário
-docker compose exec -T couplerh-caddy caddy reload --config /etc/caddy/Caddyfile >/dev/null 2>&1 || true
+# Recria Caddy para vincular ao novo inode de apps/web/dist após o swap atômico
+docker compose up -d --force-recreate --no-deps couplerh-caddy >/dev/null 2>&1 || true
 log "${GREEN}[OK] Contêineres atualizados.${NC}"
 
 # 7. Smoke Test Automatizado no Endpoint /health

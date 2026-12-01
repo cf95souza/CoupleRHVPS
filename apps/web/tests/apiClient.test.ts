@@ -329,5 +329,30 @@ describe('Cliente HTTP Tipado Oficial do Frontend (SEC-06)', () => {
       expect(capturedHeaders[0]).toEqual({ method: 'DELETE', contentType: null });
       expect(capturedHeaders[1]).toEqual({ method: 'POST', contentType: 'application/json' });
     });
+
+    it('deve anexar os filtros WHERE na querystring em QueryBuilder.delete().eq(...)', async () => {
+      setAccessToken('token_delete_qb');
+      let capturedUrl = '';
+      let capturedMethod = '';
+      let capturedContentType: string | null = 'unset';
+
+      global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        capturedUrl = url;
+        capturedMethod = init?.method || '';
+        capturedContentType = new Headers(init?.headers).get('Content-Type');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: [{ id: 'period-123' }] }),
+        } as Response;
+      });
+
+      const { error } = await apiClient.from('payroll_periods').delete().eq('id', 'period-123');
+
+      expect(error).toBeNull();
+      expect(capturedMethod).toBe('DELETE');
+      expect(capturedUrl).toContain('/api/v1/data/payroll_periods?id=period-123');
+      expect(capturedContentType).toBeNull();
+    });
   });
 });
