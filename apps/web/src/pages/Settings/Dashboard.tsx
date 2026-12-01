@@ -6,6 +6,7 @@ import NotificationsTab from "./components/NotificationsTab";
 import CertificatesTab from "./components/CertificatesTab";
 import ExportDataTab from "./components/ExportDataTab";
 import { OperationalAlertsPanel } from "../../components/observability/OperationalAlertsPanel";
+import { ScrollableTabs } from "../../components/ui/ScrollableTabs";
 import { toast } from "sonner";
 import { supabase } from "../../lib/apiClient";
 import { TenantSettingsService, SUPPORTED_TIMEZONES } from "../../services/settings/tenantSettingsService";
@@ -95,9 +96,27 @@ export default function SettingsDashboard() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-5 lg:gap-8">
-        {/* Sidebar Settings Menu (barra horizontal rolável em Celular/Tablet, sidebar vertical em Desktop) */}
-        <div className="lg:col-span-1 flex lg:flex-col gap-2 lg:gap-1 overflow-x-auto pb-1 lg:pb-0">
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-5 lg:gap-8 min-w-0 max-w-full">
+        {/* Menu horizontal rolável com setas em Celular/Tablet */}
+        <div className="lg:hidden min-w-0 max-w-full">
+          <ScrollableTabs
+            tabs={[
+              { id: 'gerais', label: 'Gerais', icon: Settings },
+              { id: 'perfis', label: 'Acessos e Perfis', icon: Users },
+              { id: 'seguranca', label: 'Segurança (MFA)', icon: Shield },
+              { id: 'notificacoes', label: 'Notificações', icon: Bell },
+              { id: 'certificados', label: 'Certificados eSocial', icon: Key },
+              { id: 'exportar', label: 'Exportar Dados', icon: Database },
+              { id: 'alertas', label: 'Alertas & Observabilidade', icon: Activity },
+            ]}
+            activeTab={activeTab}
+            onChange={(id) => setActiveTab(id as Tab)}
+            ariaLabel="Seções de Configurações Globais"
+          />
+        </div>
+
+        {/* Sidebar vertical em Desktop */}
+        <div className="hidden lg:flex lg:col-span-1 flex-col gap-1">
           <button type="button" onClick={() => setActiveTab('gerais')} className={getTabClass('gerais')}>
             <Settings size={17} className={getIconClass('gerais')} /> Gerais
           </button>

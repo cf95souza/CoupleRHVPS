@@ -10,6 +10,7 @@ import EmployeesList from './List';
 import AdmissionManagement from '../Admissions/AdmissionManagement';
 import Movements from '../Movements';
 import TerminationsList from '../Offboarding/List';
+import { ScrollableTabs } from '../../components/ui/ScrollableTabs';
 
 type TabKey = 'quadro' | 'admissao' | 'movimentacoes' | 'desligamentos';
 
@@ -48,32 +49,16 @@ export default function EmployeesHub() {
         </p>
       </div>
 
-      {/* Barra de Abas */}
-      <div className="border-b border-slate-200">
-        <nav className="flex space-x-2 overflow-x-auto pb-px" aria-label="Abas de Colaboradores">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = currentTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setTab(tab.id)}
-                className={`flex items-center gap-2 py-3 px-4 border-b-2 font-medium text-sm whitespace-nowrap transition-colors cursor-pointer ${
-                  isActive
-                    ? 'border-primary-600 text-primary-600 bg-primary-50/50 rounded-t-lg'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
-                }`}
-              >
-                <Icon size={16} className={isActive ? 'text-primary-600' : 'text-slate-400'} />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      {/* Barra de Abas Rolável */}
+      <ScrollableTabs
+        tabs={TABS}
+        activeTab={currentTab}
+        onChange={(id) => setTab(id as TabKey)}
+        ariaLabel="Abas de Colaboradores"
+      />
 
       {/* Conteúdo da Aba Ativa */}
-      <div className="pt-2">
+      <div className="pt-2 min-w-0">
         {currentTab === 'quadro' && <EmployeesList />}
         {currentTab === 'admissao' && <AdmissionManagement />}
         {currentTab === 'movimentacoes' && <Movements />}

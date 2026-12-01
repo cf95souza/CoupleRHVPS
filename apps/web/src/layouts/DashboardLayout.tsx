@@ -257,7 +257,7 @@ export default function DashboardLayout() {
   }
 
   return (
-    <div className="min-h-screen flex bg-[var(--background)]">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex bg-[var(--background)]">
       {/* Desktop Sidebar */}
       <aside className="w-[260px] bg-[#0c1222] text-slate-300 hidden lg:flex flex-col fixed inset-y-0 left-0 z-30">
         {renderSidebarContent()}
@@ -279,7 +279,7 @@ export default function DashboardLayout() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 lg:ml-[260px] flex flex-col min-h-screen">
+      <div className="flex-1 w-full max-w-full min-w-0 lg:ml-[260px] flex flex-col min-h-screen">
         {/* Top Bar */}
         <header className="h-14 bg-white/80 backdrop-blur-md border-b border-slate-200/80 flex items-center justify-between gap-2 px-3 sm:px-4 lg:px-6 sticky top-0 z-20">
           {/* Mobile menu button + logo */}

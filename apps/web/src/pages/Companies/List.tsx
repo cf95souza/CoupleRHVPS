@@ -65,20 +65,20 @@ export default function CompaniesList() {
   );
 
   return (
-    <div className="animate-fade-up">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 font-display">
+    <div className="animate-fade-up min-w-0 max-w-full">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 sm:mb-8 gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-display">
             Empresas
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Gerencie as empresas e filiais cadastradas no tenant
           </p>
         </div>
 
         <button
           onClick={() => navigate("/empresas/nova")}
-          className="btn-primary"
+          className="btn-primary w-full sm:w-auto"
         >
           <Plus size={16} />
           <span>Nova Empresa</span>
@@ -118,7 +118,7 @@ export default function CompaniesList() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={4} className="px-6 py-16 text-center">
+                  <td colSpan={6} className="px-6 py-16 text-center">
                     <Loader2 className="w-7 h-7 animate-spin mx-auto text-primary-500 mb-3" />
                     <p className="text-sm text-slate-400 font-medium">
                       Carregando empresas...
@@ -127,7 +127,7 @@ export default function CompaniesList() {
                 </tr>
               ) : filteredCompanies.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-6 py-16 text-center">
+                  <td colSpan={6} className="px-6 py-16 text-center">
                     <Building2
                       size={32}
                       className="text-slate-200 mx-auto mb-3"

@@ -54,6 +54,12 @@
     --ring: #3366ff;
   }
 
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
   body {
     background-color: var(--background);
     color: var(--foreground);
@@ -85,15 +91,15 @@
 @layer utilities {
   /* ── Panel System ── */
   .panel {
-    @apply bg-white border border-slate-200 rounded-lg shadow-sm;
+    @apply bg-white border border-slate-200 rounded-lg shadow-sm max-w-full min-w-0;
   }
   
   .panel-flush {
-    @apply bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden;
+    @apply bg-white border border-slate-200 rounded-lg shadow-sm overflow-hidden max-w-full min-w-0;
   }
   
   .panel-dark {
-    @apply bg-slate-900 border border-slate-800 rounded-lg text-white;
+    @apply bg-slate-900 border border-slate-800 rounded-lg text-white max-w-full min-w-0;
   }
 
   /* ── Dividers ── */

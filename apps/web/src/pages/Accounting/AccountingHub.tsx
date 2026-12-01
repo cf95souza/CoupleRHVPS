@@ -20,6 +20,7 @@ import {
   formatPayrollPeriodOption,
   formatReconciliationStatus,
 } from '../../utils/payrollLabels';
+import { ScrollableTabs } from '../../components/ui/ScrollableTabs';
 import { useCompany } from '../../contexts/CompanyContext';
 import {
   payrollObligationsService,
@@ -291,33 +292,21 @@ export default function AccountingHub() {
         </div>
       </div>
 
-      {/* Navegação de Abas */}
+      {/* Navegação de Abas Rolável */}
       <div className="panel p-0 overflow-hidden">
-        <div className="flex border-b border-slate-200 bg-slate-50 overflow-x-auto">
-          {[
+        <ScrollableTabs
+          variant="panel"
+          ariaLabel="Abas de Contabilidade"
+          activeTab={activeTab}
+          onChange={(id) => setActiveTab(id as HubTab)}
+          tabs={[
             { id: 'ALLOCATIONS', label: 'Rateio Multi-CC / CNO', icon: PieChart },
             { id: 'PROVISIONS', label: 'Provisões Reais Acumuladas', icon: Layers },
             { id: 'CHART_AND_ERP', label: 'Plano de Contas & ERP', icon: BookOpen },
             { id: 'CNAB', label: 'CNAB 240 / PIX / Retorno', icon: CreditCard },
             { id: 'INCOME_AND_RECON', label: 'Informe RFB & Conciliação', icon: FileSpreadsheet },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id as HubTab)}
-                className={`px-5 py-3.5 text-xs font-bold border-b-2 flex items-center gap-2 whitespace-nowrap transition-all ${
-                  activeTab === tab.id
-                    ? 'border-primary-600 text-primary-700 bg-white'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Icon size={16} />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+          ]}
+        />
 
         <div className="p-6">
           {loading ? (
