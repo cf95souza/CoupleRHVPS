@@ -1,13 +1,12 @@
 import React, { useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   GitFork,
   RefreshCw,
-  HelpCircle,
+  ClipboardList,
   BarChart3,
   HeartHandshake,
   Lock,
-  Sparkles,
 } from 'lucide-react';
 import { ScrollableTabs, ScrollableTabItem } from '../../components/ui/ScrollableTabs';
 import { useAuth } from '../../contexts/AuthContext';
@@ -17,10 +16,15 @@ import { CyclesManagementView } from './Cycles/CyclesManagementView';
 import { ExecutiveResultsView } from './Results/ExecutiveResultsView';
 import { ClimatePdiKudosView } from './Engagement/ClimatePdiKudosView';
 
-type DhoTabKey = 'organograma' | 'ciclos' | 'perguntas' | 'resultados' | 'clima-pdi';
+export type DhoTabKey = 'organograma' | 'ciclos' | 'perguntas' | 'resultados' | 'clima-pdi';
 
-export default function DhoHub() {
-  const [searchParams, setSearchParams] = useSearchParams();
+interface DhoHubProps {
+  defaultTab?: DhoTabKey;
+}
+
+export default function DhoHub({ defaultTab = 'organograma' }: DhoHubProps) {
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const { hasPermission, isSystemAdmin } = useAuth();
 
   const canManageDho = isSystemAdmin || hasPermission('manage_dho');
@@ -33,25 +37,26 @@ export default function DhoHub() {
     if (canManageDho || canViewResults) {
       items.push(
         { id: 'ciclos', label: 'Ciclos 360º', icon: RefreshCw },
-        { id: 'perguntas', label: 'Banco de Perguntas', icon: HelpCircle }
+        { id: 'perguntas', label: 'Banco de Perguntas', icon: ClipboardList }
       );
     }
     if (canViewResults) {
       items.push({ id: 'resultados', label: 'Resultados & 9-Box (RH)', icon: BarChart3 });
     }
     if (canManageDho || canViewResults) {
-      items.push({ id: 'clima-pdi', label: 'Clima & PDI', icon: HeartHandshake });
+      items.push({ id: 'clima-pdi', label: 'Clima, PDI & Kudos', icon: HeartHandshake });
     }
     return items;
   }, [canManageDho, canViewResults]);
 
-  const requestedTab = (searchParams.get('tab') as DhoTabKey) || 'organograma';
+  const queryTab = searchParams.get('tab') as DhoTabKey | null;
+  const requestedTab: DhoTabKey = queryTab || defaultTab;
   const currentTab: DhoTabKey = tabs.some((t) => t.id === requestedTab)
     ? requestedTab
     : 'organograma';
 
   const setTab = (tab: string) => {
-    setSearchParams({ tab });
+    navigate(`/dho/${tab}`);
   };
 
   return (

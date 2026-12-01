@@ -173,10 +173,19 @@ export function AppRoutes() {
               </Route>
 
               {/* 6.5 DHO — Gente, Gestão, Organograma Vivo & Avaliação 360º */}
-              <Route element={<RequirePermission anyPermissions={['manage_dho', 'view_dho_results', 'manage_org_structure', 'view_employees']} />}>
-                <Route path="/dho" element={<DhoHub />} />
+              <Route element={<RequirePermission permission={['manage_dho', 'view_dho_results', 'manage_org_structure', 'view_employees']} />}>
+                <Route path="/dho" element={<DhoHub defaultTab="organograma" />} />
+                <Route path="/dho/organograma" element={<DhoHub defaultTab="organograma" />} />
               </Route>
-              <Route path="/organograma" element={<Navigate to="/dho?tab=organograma" replace />} />
+              <Route element={<RequirePermission permission={['manage_dho', 'view_dho_results']} />}>
+                <Route path="/dho/ciclos" element={<DhoHub defaultTab="ciclos" />} />
+                <Route path="/dho/perguntas" element={<DhoHub defaultTab="perguntas" />} />
+                <Route path="/dho/clima-pdi" element={<DhoHub defaultTab="clima-pdi" />} />
+              </Route>
+              <Route element={<RequirePermission permission="view_dho_results" />}>
+                <Route path="/dho/resultados" element={<DhoHub defaultTab="resultados" />} />
+              </Route>
+              <Route path="/organograma" element={<Navigate to="/dho/organograma" replace />} />
 
               {/* Redirecionamentos de Documentos */}
               <Route path="/documentos/cofre" element={<Navigate to="/documentos?tab=cofre" replace />} />

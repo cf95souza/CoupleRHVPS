@@ -6,7 +6,7 @@ import {
   CalendarDays, FileText, ShieldCheck,
   Briefcase, Clock, Calculator, Activity, ShieldAlert,
   ChevronDown, ChevronUp, Menu, X, Check, GitBranch, GitFork, Landmark, MapPin, Watch, HelpCircle,
-  UploadCloud, Scale, FolderLock, Network
+  UploadCloud, Scale, FolderLock, Network, RefreshCw, ClipboardList, BarChart3, HeartHandshake
 } from 'lucide-react';
 import { useCompany } from '../contexts/CompanyContext';
 import { NotificationBell } from '../components/NotificationBell';
@@ -28,11 +28,20 @@ const NAV_SECTIONS: Array<{
       { to: '/dashboard', icon: LayoutDashboard, label: 'Painel Geral', permission: 'view_dashboard' },
       { to: '/colaboradores', icon: Users, label: 'Colaboradores & Admissão', permission: 'view_employees' },
       { to: '/organizacao', icon: Building2, label: 'Estrutura Organizacional', permission: 'manage_org_structure' },
-      { to: '/dho', icon: GitFork, label: 'DHO & Organograma', permission: ['manage_dho', 'view_dho_results', 'manage_org_structure', 'view_employees'] },
       { to: '/ponto', icon: Watch, label: 'Ponto & Jornadas', permission: 'view_time_tracking' },
       { to: '/folha', icon: Calculator, label: 'Folha de Pagamento', permission: 'calculate_payroll' },
       { to: '/documentos', icon: FolderLock, label: 'Central de Documentos', permission: 'manage_documents' },
       { to: '/integracoes', icon: Network, label: 'Exportações & Integrações', permission: 'manage_esocial' },
+    ]
+  },
+  {
+    label: 'DHO & Gestão de Pessoas',
+    items: [
+      { to: '/dho/organograma', icon: GitFork, label: 'Organograma Vivo', permission: ['manage_dho', 'view_dho_results', 'manage_org_structure', 'view_employees'] },
+      { to: '/dho/ciclos', icon: RefreshCw, label: 'Ciclos 360º', permission: ['manage_dho', 'view_dho_results'] },
+      { to: '/dho/perguntas', icon: ClipboardList, label: 'Banco de Perguntas', permission: ['manage_dho', 'view_dho_results'] },
+      { to: '/dho/resultados', icon: BarChart3, label: 'Resultados & 9-Box', permission: 'view_dho_results' },
+      { to: '/dho/clima-pdi', icon: HeartHandshake, label: 'Clima, PDI & Kudos', permission: ['manage_dho', 'view_dho_results'] },
     ]
   },
   {
@@ -125,6 +134,21 @@ export default function DashboardLayout() {
              location.pathname.startsWith('/esocial') ||
              location.pathname.startsWith('/sst') ||
              location.pathname.startsWith('/contabilidade');
+    }
+    if (path === '/dho/organograma') {
+      const tabParam = new URLSearchParams(location.search).get('tab');
+      return (
+        location.pathname === '/dho/organograma' ||
+        (location.pathname === '/dho' && (!tabParam || tabParam === 'organograma'))
+      );
+    }
+    if (path.startsWith('/dho/')) {
+      const slug = path.replace('/dho/', '');
+      const tabParam = new URLSearchParams(location.search).get('tab');
+      return (
+        location.pathname === path ||
+        (location.pathname === '/dho' && tabParam === slug)
+      );
     }
     if (path === '/configuracoes') {
       return location.pathname === '/configuracoes';

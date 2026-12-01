@@ -1624,3 +1624,16 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - Compilação total do Monorepo (`npm run build`): **100% de sucesso (0 erros)**.
   - Testes do Core da Folha (`@couplerh/payroll-core`): **29 arquivos de teste / 127 testes aprovados (100% GREEN)**.
   - Todos os arquivos e rotas validados localmente; ambiente pronto para sincronização com a VPS quando autorizado pelo usuário.
+
+
+---
+
+### 47.1 Refinamento de Navegação DHO (01/12/2026)
+
+- **Seção Própria na Barra Lateral (`DashboardLayout.tsx`)**: Promovido o módulo **DHO & Gestão de Pessoas** a uma seção principal retrátil no mesmo nível hierárquico de **Operações de DP** e **Sistema & Apoio**, exibindo diretamente seus 5 submenus com controle RBAC individual:
+  - `Organograma Vivo` (`/dho/organograma`)
+  - `Ciclos 360º` (`/dho/ciclos`)
+  - `Banco de Perguntas` (`/dho/perguntas`)
+  - `Resultados & 9-Box` (`/dho/resultados` — restrito a `view_dho_results`)
+  - `Clima, PDI & Kudos` (`/dho/clima-pdi`)
+- **Rotas & Sincronia (`routes/index.tsx`, `DhoHub.tsx`)**: Rotas dedicadas registradas com `RequirePermission` usando a prop canônica `permission`, mantendo compatibilidade retroativa com `/dho`, `/dho?tab=...` e `/organograma`, e sincronizando a troca de abas da `ScrollableTabs` mobile com o item ativo na sidebar.
