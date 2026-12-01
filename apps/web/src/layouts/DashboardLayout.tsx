@@ -5,12 +5,13 @@ import {
   Building2, Users, Settings, LogOut, LayoutDashboard,
   CalendarDays, FileText, ShieldCheck,
   Briefcase, Clock, Calculator, Activity, ShieldAlert,
-  ChevronDown, ChevronUp, Menu, X, Check, GitBranch, Landmark, MapPin, Watch, HelpCircle,
+  ChevronDown, ChevronUp, Menu, X, Check, GitBranch, GitFork, Landmark, MapPin, Watch, HelpCircle,
   UploadCloud, Scale, FolderLock, Network
 } from 'lucide-react';
 import { useCompany } from '../contexts/CompanyContext';
 import { NotificationBell } from '../components/NotificationBell';
 import { PendingCompanyAssignment } from '../components/PendingCompanyAssignment';
+import { BirthdayCelebrationModal } from '../components/dho/BirthdayCelebrationModal';
 
 const NAV_SECTIONS: Array<{
   label: string;
@@ -27,6 +28,7 @@ const NAV_SECTIONS: Array<{
       { to: '/dashboard', icon: LayoutDashboard, label: 'Painel Geral', permission: 'view_dashboard' },
       { to: '/colaboradores', icon: Users, label: 'Colaboradores & Admissão', permission: 'view_employees' },
       { to: '/organizacao', icon: Building2, label: 'Estrutura Organizacional', permission: 'manage_org_structure' },
+      { to: '/dho', icon: GitFork, label: 'DHO & Organograma', permission: ['manage_dho', 'view_dho_results', 'manage_org_structure', 'view_employees'] },
       { to: '/ponto', icon: Watch, label: 'Ponto & Jornadas', permission: 'view_time_tracking' },
       { to: '/folha', icon: Calculator, label: 'Folha de Pagamento', permission: 'calculate_payroll' },
       { to: '/documentos', icon: FolderLock, label: 'Central de Documentos', permission: 'manage_documents' },
@@ -392,6 +394,7 @@ export default function DashboardLayout() {
           </div>
         </main>
       </div>
+      <BirthdayCelebrationModal enabled={Boolean(user)} />
     </div>
   );
 }

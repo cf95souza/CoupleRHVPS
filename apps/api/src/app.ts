@@ -33,6 +33,10 @@ import { dataBridgeRoutes } from './modules/data/dataBridgeRoutes.js';
 import { migrationRoutes } from './modules/migration/migrationRoutes.js';
 import { notificationRoutes } from './modules/notifications/notificationRoutes.js';
 import { admissionRoutes } from './modules/admissions/admissionRoutes.js';
+import { dhoOrgRoutes } from './modules/dho/dhoOrgRoutes.js';
+import { dhoEvaluationRoutes } from './modules/dho/dhoEvaluationRoutes.js';
+import { dhoEngagementRoutes } from './modules/dho/dhoEngagementRoutes.js';
+import { leaderPortalRoutes } from './modules/dho/leaderPortalRoutes.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
@@ -151,6 +155,10 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(migrationRoutes, { prefix: '/api/v1/migration' });
   await app.register(notificationRoutes, { prefix: '/api/v1/notifications' });
   await app.register(admissionRoutes, { prefix: '/api/v1/admissions' });
+  await app.register(dhoOrgRoutes, { prefix: '/api/v1/dho' });
+  await app.register(dhoEvaluationRoutes, { prefix: '/api/v1/dho' });
+  await app.register(dhoEngagementRoutes, { prefix: '/api/v1/dho/engagement' });
+  await app.register(leaderPortalRoutes, { prefix: '/api/v1/leader' });
 
   return app;
 }

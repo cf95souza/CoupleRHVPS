@@ -16,6 +16,7 @@ import TimeTrackingHub from '../pages/TimeTracking/TimeTrackingHub';
 import PayrollHub from '../pages/Payroll/PayrollHub';
 import DocumentsHub from '../pages/Documents/DocumentsHub';
 import IntegrationsHub from '../pages/Integrations/IntegrationsHub';
+import DhoHub from '../pages/DHO/DhoHub';
 
 // Portais e Acessos Públicos
 import EmployeePortal from '../pages/Portals/EmployeePortal';
@@ -170,6 +171,12 @@ export function AppRoutes() {
               <Route element={<RequirePermission permission="manage_documents" />}>
                 <Route path="/documentos" element={<DocumentsHub />} />
               </Route>
+
+              {/* 6.5 DHO — Gente, Gestão, Organograma Vivo & Avaliação 360º */}
+              <Route element={<RequirePermission anyPermissions={['manage_dho', 'view_dho_results', 'manage_org_structure', 'view_employees']} />}>
+                <Route path="/dho" element={<DhoHub />} />
+              </Route>
+              <Route path="/organograma" element={<Navigate to="/dho?tab=organograma" replace />} />
 
               {/* Redirecionamentos de Documentos */}
               <Route path="/documentos/cofre" element={<Navigate to="/documentos?tab=cofre" replace />} />

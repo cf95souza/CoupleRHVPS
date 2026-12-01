@@ -29,6 +29,12 @@ import {
   PenTool,
   TrendingUp,
   Stethoscope,
+  Crown,
+  Users,
+  Home,
+  Plus,
+  HeartHandshake,
+  IdCard,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../../lib/apiClient";
@@ -47,6 +53,13 @@ import { VacationReceiptService } from "../../services/vacations/vacationReceipt
 import { DocumentGeneratorService, type VacationReceiptSnapshot } from "../../services/documents/documentGeneratorService";
 import { LgpdPrivacyModal } from "../../components/security/LgpdPrivacyModal";
 import { PwaInstallPrompt } from "../../components/PwaInstallPrompt";
+import { dhoService } from "../../services/dho/dhoService";
+import { PortalVacationRequestModal } from "../../components/portal/PortalVacationRequestModal";
+import { PortalEvaluation360View } from "../../components/portal/PortalEvaluation360View";
+import { PortalLeaderSpaceView } from "../../components/portal/PortalLeaderSpaceView";
+import { PortalClimatePulseCard, PortalEngagementView } from "../../components/portal/PortalEngagementView";
+import { PortalDigitalBadgeModal } from "../../components/portal/PortalDigitalBadgeModal";
+import { BirthdayCelebrationModal } from "../../components/dho/BirthdayCelebrationModal";
 
 // ── Types ──
 interface EmployeeAuth {
@@ -325,9 +338,14 @@ export default function EmployeePortal() {
   const [showPayslipModal, setShowPayslipModal] = useState(false);
   const [loadingPayslipDetails, setLoadingPayslipDetails] = useState(false);
 
-  // Vacation Details
+  // Vacation Details & Super-App PWA (V12-06)
   const [selectedVacationReq, setSelectedVacationReq] = useState<any>(null);
   const [showVacationDetailsModal, setShowVacationDetailsModal] = useState(false);
+  const [showVacationRequestModal, setShowVacationRequestModal] = useState(false);
+  const [showDigitalBadgeModal, setShowDigitalBadgeModal] = useState(false);
+  const [portalView, setPortalView] = useState<'home' | 'evaluations' | 'culture' | 'leader'>('home');
+  const [leaderScope, setLeaderScope] = useState<any | null>(null);
+  const [pending360Count, setPending360Count] = useState<number>(0);
 
   // Time Tracking (Portaria MTP 671 / CLT)
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
@@ -361,6 +379,28 @@ export default function EmployeePortal() {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const refreshLeaderAndDho = async () => {
+    try {
+      const [scopeRes, evalsRes] = await Promise.all([
+        dhoService.getLeaderScope().catch(() => null),
+        dhoService.getMyEvaluations().catch(() => []),
+      ]);
+      if (scopeRes) setLeaderScope(scopeRes);
+      const pending = (evalsRes || []).filter(
+        (e: any) => e.cycle_status === 'OPEN' && e.status !== 'SUBMITTED'
+      ).length;
+      setPending360Count(pending);
+    } catch {
+      // Silencioso para não bloquear o portal do colaborador
+    }
+  };
+
+  useEffect(() => {
+    if (auth?.isAuthenticated) {
+      refreshLeaderAndDho();
+    }
+  }, [auth?.isAuthenticated, auth?.workerId]);
 
   const loadTimeTrackingData = async (contractId: string) => {
     try {
@@ -1130,8 +1170,12 @@ export default function EmployeePortal() {
   const pendingSignatures = signatures.filter(s => s.status === 'PENDING_SIGNATURE').length;
   const totalPendingDocs = missingPersonalDocs + pendingSignatures;
 
+  const leaderPendingTotal =
+    (Number(leaderScope?.pending_vacations_count) || 0) +
+    (Number(leaderScope?.pending_time_adjustments_count) || 0);
+
   return (
-    <div className="min-h-screen bg-slate-50 pb-8">
+    <div className="min-h-screen bg-slate-50 pb-24">
       {/* ━━━━ Sticky Header ━━━━ */}
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-xl border-b border-slate-200/70 safe-area-top">
         <div className="max-w-2xl mx-auto flex items-center justify-between px-4 h-14 sm:px-6">
@@ -1143,11 +1187,22 @@ export default function EmployeePortal() {
               <p className="text-sm font-bold text-slate-900 font-display truncate max-w-[160px] sm:max-w-none">
                 {firstName}
               </p>
-              <p className="text-[10px] text-slate-400 font-medium">Portal do Colaborador</p>
+              <p className="text-[10px] text-slate-400 font-medium">
+                {leaderScope?.is_leader ? 'Portal Colaborador & Líder' : 'Portal do Colaborador'}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowDigitalBadgeModal(true)}
+              className="p-2.5 rounded-xl text-slate-500 hover:bg-primary-50 hover:text-primary-600 transition-colors cursor-pointer"
+              aria-label="Crachá Digital"
+              title="Meu Crachá Digital"
+            >
+              <IdCard size={20} />
+            </button>
             <button
               className="relative p-2.5 rounded-xl text-slate-500 hover:bg-slate-100 active:bg-slate-200 transition-colors"
               aria-label="Notificações"
@@ -1164,10 +1219,57 @@ export default function EmployeePortal() {
             </button>
           </div>
         </div>
+
+        {/* Alternador Automático: Meu Espaço ⇄ Minha Equipe (visível somente para Líderes/Co-Líderes/Interinos) */}
+        {leaderScope?.is_leader && (
+          <div className="max-w-2xl mx-auto px-4 sm:px-6 pb-2.5">
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setPortalView('home')}
+                className={`py-1.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  portalView !== 'leader'
+                    ? 'bg-white text-primary-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <User size={14} /> Meu Espaço
+              </button>
+              <button
+                type="button"
+                onClick={() => setPortalView('leader')}
+                className={`py-1.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  portalView === 'leader'
+                    ? 'bg-[#0c1222] text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Crown size={14} className={portalView === 'leader' ? 'text-amber-400' : 'text-amber-600'} />
+                <span>Minha Equipe</span>
+                {leaderPendingTotal > 0 && (
+                  <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-extrabold flex items-center justify-center">
+                    {leaderPendingTotal}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* ━━━━ Content ━━━━ */}
-      <main className="max-w-2xl mx-auto px-4 sm:px-6 pt-6 space-y-5">
+      <main className="max-w-2xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
+        {portalView === 'evaluations' ? (
+          <PortalEvaluation360View onPendingCountChange={setPending360Count} />
+        ) : portalView === 'culture' ? (
+          <PortalEngagementView
+            currentWorkerId={auth.workerId}
+            onOpenDigitalBadge={() => setShowDigitalBadgeModal(true)}
+          />
+        ) : portalView === 'leader' && leaderScope?.is_leader ? (
+          <PortalLeaderSpaceView scope={leaderScope} onRefreshScope={refreshLeaderAndDho} />
+        ) : (
+          <>
         {/* ── Greeting ── */}
         <div className="animate-fade-up">
           <div className="flex items-center gap-2 mb-1">
@@ -1456,11 +1558,49 @@ export default function EmployeePortal() {
               </Section>
             </div>
 
+            {/* ━━━━ Termômetro Semanal de Clima Anônimo (V12-07) ━━━━ */}
+            <PortalClimatePulseCard />
+
+            {/* ━━━━ Card Alerta de Avaliação 360º Pendente (V12-06) ━━━━ */}
+            {pending360Count > 0 && (
+              <button
+                type="button"
+                onClick={() => setPortalView('evaluations')}
+                className="w-full p-4 rounded-2xl bg-gradient-to-r from-primary-600 to-indigo-600 text-white shadow-lg shadow-primary-600/20 flex items-center justify-between gap-3 text-left cursor-pointer active:scale-[0.99] transition-transform animate-fade-up"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                    <Award size={20} className="text-amber-300" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold font-display">
+                      Você tem {pending360Count} avaliação(ões) 360º pendente(s)
+                    </p>
+                    <p className="text-[11px] text-primary-100 truncate">
+                      Toque aqui para responder com 100% de sigilo.
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight size={18} className="shrink-0" />
+              </button>
+            )}
+
             {/* ━━━━ Resumo de Férias ━━━━ */}
             <div id="vacation-section" className="animate-fade-up stagger-3">
               <Section
                 title="Férias"
                 icon={<CalendarDays size={18} className="text-amber-600" />}
+                headerAction={
+                  vacationBalance && vacDaysRemaining >= 5 ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowVacationRequestModal(true)}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shadow-xs"
+                    >
+                      <Plus size={13} /> Solicitar Férias
+                    </button>
+                  ) : undefined
+                }
               >
                 {vacationBalance ? (
                   <div className="pt-3 space-y-4">
@@ -1521,8 +1661,54 @@ export default function EmployeePortal() {
                                 </p>
                               </div>
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700">
-                                {req.status === 'APPROVED_DP' || req.status === 'PAID' ? 'Aprovado' : req.status === 'TAKEN' ? 'Concluído' : 'Solicitado'}
+                                {req.leader_status === 'REJECTED_BY_LEADER'
+                                  ? 'Recusado pelo Líder'
+                                  : req.status === 'APPROVED_DP' || req.status === 'APPROVED' || req.status === 'PAID' || req.status === 'CALCULATED'
+                                    ? 'Aprovado'
+                                    : req.status === 'TAKEN'
+                                      ? 'Concluído'
+                                      : req.leader_status === 'PENDING_LEADER'
+                                        ? 'Aguard. Líder'
+                                        : 'Solicitado'}
                               </span>
+                            </div>
+
+                            {/* Linha do Tempo de Aprovação (Colaborador -> Líder -> DP) */}
+                            <div className="grid grid-cols-3 gap-1.5 mb-3 pt-2 border-t border-slate-100 text-[10px] font-bold">
+                              <div className="flex items-center gap-1 text-emerald-700">
+                                <CheckCircle2 size={12} className="shrink-0" /> Solicitado
+                              </div>
+                              <div
+                                className={`flex items-center gap-1 ${
+                                  req.leader_status === 'REJECTED_BY_LEADER'
+                                    ? 'text-red-600'
+                                    : req.leader_status === 'APPROVED_BY_LEADER' ||
+                                        req.status === 'APPROVED' ||
+                                        req.status === 'CALCULATED' ||
+                                        req.status === 'PAID'
+                                      ? 'text-emerald-700'
+                                      : 'text-amber-600'
+                                }`}
+                              >
+                                <Clock size={12} className="shrink-0" />
+                                {req.leader_status === 'REJECTED_BY_LEADER'
+                                  ? 'Recusado'
+                                  : req.leader_status === 'APPROVED_BY_LEADER' ||
+                                      req.status === 'APPROVED' ||
+                                      req.status === 'CALCULATED' ||
+                                      req.status === 'PAID'
+                                    ? 'Líder OK'
+                                    : 'Líder'}
+                              </div>
+                              <div
+                                className={`flex items-center gap-1 ${
+                                  req.status === 'CALCULATED' || req.status === 'PAID' || req.status === 'TAKEN'
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-400'
+                                }`}
+                              >
+                                <Check size={12} className="shrink-0" /> DP / Folha
+                              </div>
                             </div>
                             
                             <div className="mt-2">
@@ -1691,6 +1877,8 @@ export default function EmployeePortal() {
                 </Section>
               </div>
             )}
+          </>
+        )}
           </>
         )}
       </main>
@@ -2812,8 +3000,130 @@ export default function EmployeePortal() {
         />
       )}
 
+      {/* Modal de Solicitação Mobile de Férias com Simulador CLT (V12-06) */}
+      {vacationBalance?.id && (
+        <PortalVacationRequestModal
+          isOpen={showVacationRequestModal}
+          onClose={() => setShowVacationRequestModal(false)}
+          vacationPeriodId={vacationBalance.id}
+          daysRemaining={Math.max(0, vacDaysRemaining)}
+          existingRequests={vacationBalance.requests || []}
+          concessiveEndDate={vacationBalance.concessive_end_date}
+          onSuccess={async () => {
+            if (auth?.workerId) await fetchPortalData(auth.workerId);
+            await refreshLeaderAndDho();
+          }}
+        />
+      )}
+
+      {/* Modal de Crachá Digital & Linha do Tempo (V12-07) */}
+      <PortalDigitalBadgeModal
+        isOpen={showDigitalBadgeModal}
+        onClose={() => setShowDigitalBadgeModal(false)}
+        fullName={profile?.full_name || auth.fullName}
+        positionTitle={profile?.contract?.position_title}
+        departmentName={profile?.contract?.department_name}
+        companyName={companyData.name}
+        companyCnpj={companyData.cnpj}
+        admissionDate={profile?.contract?.admission_date}
+        workerId={auth.workerId}
+      />
+
       {/* Modal / Banner de Instalação PWA no Mobile */}
       <PwaInstallPrompt />
+
+      {/* Modal Celebrativo de Aniversário (exibe 1 única vez no dia do aniversário — V12-08) */}
+      <BirthdayCelebrationModal enabled={Boolean(auth?.isAuthenticated)} />
+
+      {/* ━━━━ Bottom Navigation Bar Super-App PWA (V12-06 / V12-07) ━━━━ */}
+      <nav
+        aria-label="Navegação principal do Portal"
+        className="fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-xl border-t border-slate-200/80 shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
+      >
+        <div className="max-w-2xl mx-auto px-2 py-1.5 flex items-center justify-around">
+          <button
+            type="button"
+            onClick={() => {
+              setPortalView('home');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+              portalView === 'home' ? 'text-primary-600 bg-primary-50/70' : 'text-slate-500'
+            }`}
+          >
+            <Home size={18} />
+            <span>Início</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPortalView('home');
+              setTimeout(() => {
+                document.getElementById('vacation-section')?.scrollIntoView({ behavior: 'smooth' });
+              }, 80);
+            }}
+            className="flex flex-col items-center justify-center gap-0.5 py-1.5 px-2.5 rounded-xl text-[11px] font-bold text-slate-500 hover:text-amber-600 transition-colors cursor-pointer"
+          >
+            <Umbrella size={18} />
+            <span>Férias</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPortalView('evaluations');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+              portalView === 'evaluations' ? 'text-primary-600 bg-primary-50/70' : 'text-slate-500'
+            }`}
+          >
+            <Award size={18} />
+            <span>360º</span>
+            {pending360Count > 0 && (
+              <span className="absolute top-0.5 right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center">
+                {pending360Count}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPortalView('culture');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+              portalView === 'culture' ? 'text-primary-600 bg-primary-50/70' : 'text-slate-500'
+            }`}
+          >
+            <HeartHandshake size={18} />
+            <span>Cultura</span>
+          </button>
+
+          {leaderScope?.is_leader && (
+            <button
+              type="button"
+              onClick={() => {
+                setPortalView('leader');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 px-2.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                portalView === 'leader' ? 'text-amber-700 bg-amber-50' : 'text-slate-500'
+              }`}
+            >
+              <Crown size={18} />
+              <span>Equipe</span>
+              {leaderPendingTotal > 0 && (
+                <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center">
+                  {leaderPendingTotal}
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+      </nav>
     </div>
   );
 }

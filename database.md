@@ -18072,3 +18072,12 @@ ALTER TABLE public.contracts
 - **`public.dho_evaluation_assignments`**: Matriz de atribuições gerada pelo Organograma (`SELF|LEADER_TO_SUBORDINATE|SUBORDINATE_TO_LEADER|PEER`) com proteção RLS impedindo que o avaliado liste quem o avalia.
 - **`public.dho_evaluation_answers`**: Respostas confidenciais com **sigilo blindado por RLS `ENABLE` + `FORCE`** (`SELECT` exclusivo para o próprio avaliador ou `has_permission(tenant_id, 'view_dho_results')`; `INSERT`/`UPDATE`/`DELETE` exclusivamente pelo próprio avaliador enquanto o ciclo está `OPEN` e a avaliação não foi submetida).
 - **Seed Idempotente**: Função `public.seed_default_dho_questions_for_tenant(UUID)` populando automaticamente 24 perguntas corporativas em Português do Brasil para todos os tenants ativos. Auditoria T29 e grants para `couplerh_app` em todas as 5 tabelas.
+
+### Migration `0063_dho_engagement_climate_pdi_kudos.sql` — FASE V12 (`V12-07`: Pulse de Clima Anônimo, PDI/1:1 & Mural de Kudos)
+- **`public.dho_climate_pulses`**: Termômetro semanal de clima (1 a 5 + comentário opcional) sem coluna `worker_id`, usando `responder_hash VARCHAR(64)` (SHA-256) com `UNIQUE (tenant_id, week_start_date, responder_hash)` para anonimato criptográfico real e unicidade semanal.
+- **`public.dho_pdi_plans` & `public.dho_pdi_actions`**: Planos de Desenvolvimento Individual (`focus_pillar`, `target_date`, `status`, `progress_percent`) e metas práticas (`COURSE|MENTORING|PROJECT|READING|ONE_ON_ONE`, `is_completed`, `completed_at`).
+- **`public.dho_kudos`**: Mural de reconhecimento público vinculado a valores corporativos (`COLABORACAO|EXCELENCIA|DONO|INOVACAO|LIDERANCA|CLIENTE`) com trava anti-auto-kudos (`from_worker_id <> to_worker_id`).
+- **Segurança & Auditoria**: RLS `ENABLE` + `FORCE ROW LEVEL SECURITY` em todas as 4 tabelas, triggers T29 e grants para `couplerh_app`.
+
+### Migration `0064_dho_birthday_greetings.sql` — FASE V12 (`V12-08`: Persistência do Modal de Aniversário)
+- **`public.dho_birthday_dismissals`**: Registra `(tenant_id, worker_id, celebration_year)` com constraint `UNIQUE`, RLS `ENABLE` + `FORCE ROW LEVEL SECURITY` e grants para `couplerh_app`, garantindo que o modal de parabéns de aniversário nunca reapareça no mesmo ano após o colaborador clicar em OK ou fechar no X.

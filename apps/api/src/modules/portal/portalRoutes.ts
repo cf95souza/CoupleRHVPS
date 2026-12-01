@@ -11,9 +11,10 @@ const vacationRequestSchema = z.object({
   vacationPeriodId: z.string().uuid('ID do período aquisitivo inválido.'),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data de início inválida (AAAA-MM-DD).'),
   endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data de término inválida (AAAA-MM-DD).'),
-  daysCount: z.number().int().min(5).max(30),
-  sellDaysCount: z.number().int().min(0).max(10).default(0),
+  daysCount: z.number().int().min(5, 'Cada período de férias deve ter no mínimo 5 dias (CLT Art. 134 §1º).').max(30),
+  sellDaysCount: z.number().int().min(0).max(10, 'Abono pecuniário limitado a 10 dias (CLT Art. 143).').default(0),
   wantsThirteenthAdvance: z.boolean().default(false),
+  employeeNotes: z.string().trim().max(500).optional().nullable(),
 });
 
 const dayOffRequestSchema = z.object({
@@ -929,27 +930,90 @@ export const portalRoutes: FastifyPluginAsync = async (app) => {
           throw new Error(`Saldo insuficiente (${period.days_remaining} dias disponíveis).`);
         }
 
+        // Validação CLT Art. 134 §3º: proibido iniciar férias nos 2 dias que antecedem DSR (domingo) ou feriado
+        const startDt = new Date(`${d.startDate}T12:00:00Z`);
+        const dow = startDt.getUTCDay(); // 0=Dom, 5=Sex, 6=Sab
+        if (dow === 5 || dow === 6 || dow === 0) {
+          throw new Error(
+            'Pela CLT (Art. 134 §3º), as férias não podem iniciar na sexta-feira, sábado ou domingo (2 dias antes do DSR).'
+          );
+        }
+
+        const holidayCheck = await client.query(
+          `SELECT name, date::text AS hdate FROM public.holidays
+           WHERE tenant_id = $1::uuid
+             AND COALESCE(status, 'ACTIVE') = 'ACTIVE'
+             AND date BETWEEN $2::date AND ($2::date + INTERVAL '2 days')
+           LIMIT 1;`,
+          [request.user!.tenant_id, d.startDate]
+        );
+        if (holidayCheck.rowCount && holidayCheck.rowCount > 0) {
+          throw new Error(
+            `Pela CLT (Art. 134 §3º), as férias não podem iniciar nos 2 dias que antecedem o feriado "${holidayCheck.rows[0].name}" (${holidayCheck.rows[0].hdate}).`
+          );
+        }
+
+        // Validação CLT Art. 134 §1º: fracionamento em até 3 períodos, ao menos 1 >= 14 dias
+        const existingRes = await client.query(
+          `SELECT days_count FROM public.vacation_schedules
+           WHERE vacation_period_id = $1::uuid
+             AND status <> 'CANCELLED'
+             AND COALESCE(leader_status, 'NOT_REQUIRED') <> 'REJECTED_BY_LEADER';`,
+          [d.vacationPeriodId]
+        );
+        const existingList = existingRes.rows || [];
+        if (existingList.length >= 3) {
+          throw new Error('Pela CLT (Art. 134 §1º), as férias podem ser fracionadas em no máximo 3 períodos.');
+        }
+        const alreadyHas14 = existingList.some((r: any) => Number(r.days_count) >= 14);
+        const remainingAfter = Number(period.days_remaining) - total;
+        if (!alreadyHas14 && d.daysCount < 14 && remainingAfter < 14) {
+          throw new Error(
+            'Pela CLT (Art. 134 §1º), pelo menos um dos períodos de férias deve ter no mínimo 14 dias corridos.'
+          );
+        }
+
+        // Verifica se o colaborador possui líder ativo no Organograma Vivo
+        const workerIdRes = await client.query(
+          `SELECT worker_id FROM public.contracts WHERE id = $1::uuid LIMIT 1;`,
+          [period.cid]
+        );
+        const workerId = workerIdRes.rows[0]?.worker_id || request.user!.worker_id || null;
+        let hasActiveLeader = false;
+        if (workerId) {
+          const leadersRes = await client.query(
+            `SELECT 1 FROM public.get_worker_leaders($1::uuid) WHERE can_approve_vacations = TRUE LIMIT 1;`,
+            [workerId]
+          );
+          hasActiveLeader = (leadersRes.rowCount ?? 0) > 0;
+        }
+
         const { rows: schRows } = await client.query(
           `INSERT INTO public.vacation_schedules (
-            tenant_id, vacation_period_id, contract_id, start_date, end_date,
-            days_count, sell_days_count, wants_thirteenth_advance, status
+            tenant_id, vacation_period_id, contract_id, worker_id, requested_by_worker_id,
+            start_date, end_date, days_count, sell_days_count, wants_thirteenth_advance,
+            status, leader_status, employee_notes
           ) VALUES (
-            $1, $2, $3, $4, $5,
-            $6, $7, $8, 'PENDING_MANAGER'
+            $1, $2, $3, $4, $4,
+            $5, $6, $7, $8, $9,
+            'REQUESTED', $10, $11
           ) RETURNING *;`,
           [
             request.user!.tenant_id,
             d.vacationPeriodId,
             period.cid,
+            workerId,
             d.startDate,
             d.endDate,
             d.daysCount,
             d.sellDaysCount,
             d.wantsThirteenthAdvance,
+            hasActiveLeader ? 'PENDING_LEADER' : 'NOT_REQUIRED',
+            d.employeeNotes ?? null,
           ]
         );
 
-        return schRows[0];
+        return { ...schRows[0], routed_to_leader: hasActiveLeader };
       });
 
       return reply.status(201).send({
