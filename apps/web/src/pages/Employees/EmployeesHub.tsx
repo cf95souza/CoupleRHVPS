@@ -36,7 +36,7 @@ export default function EmployeesHub() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 max-w-full">
       {/* Header do Módulo */}
       <div className="border-b border-slate-200 pb-5">
         <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 font-display flex items-center gap-2.5">

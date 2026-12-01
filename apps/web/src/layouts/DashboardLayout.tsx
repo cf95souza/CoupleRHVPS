@@ -279,45 +279,50 @@ export default function DashboardLayout() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:ml-[260px] flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 lg:ml-[260px] flex flex-col min-h-screen">
         {/* Top Bar */}
-        <header className="h-14 bg-white/80 backdrop-blur-md border-b border-slate-200/80 flex items-center justify-between px-4 lg:px-6 sticky top-0 z-20">
-          {/* Mobile menu button */}
-          <button 
-            onClick={() => setMobileOpen(true)} 
-            className="lg:hidden p-2 -ml-2 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
-          >
-            <Menu size={20} />
-          </button>
+        <header className="h-14 bg-white/80 backdrop-blur-md border-b border-slate-200/80 flex items-center justify-between gap-2 px-3 sm:px-4 lg:px-6 sticky top-0 z-20">
+          {/* Mobile menu button + logo */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button 
+              type="button"
+              onClick={() => setMobileOpen(true)} 
+              aria-label="Abrir menu"
+              className="lg:hidden p-2 -ml-1 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+            >
+              <Menu size={20} />
+            </button>
 
-          {/* Mobile logo */}
-          <div className="lg:hidden font-bold text-slate-900 font-display text-base">
-            couple<span className="text-primary-500">RH</span>
+            <div className="lg:hidden font-bold text-slate-900 font-display text-base whitespace-nowrap">
+              couple<span className="text-primary-500">RH</span>
+            </div>
           </div>
 
           {/* Spacer */}
-          <div className="flex-1" />
+          <div className="flex-1 min-w-0" />
 
           {/* Right side */}
-          <div className="flex items-center gap-2 relative">
+          <div className="flex items-center gap-1.5 sm:gap-2 relative shrink-0">
             
-            {/* Company Selector */}
+            {/* Company Selector (acessível em Celular, Tablet e Desktop) */}
             <div className="relative">
               <button 
+                type="button"
                 onClick={() => setCompanyDropdownOpen(!companyDropdownOpen)}
-                className="hidden md:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors mr-2 cursor-pointer"
+                className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                title={hasAssignedCompany ? (selectedCompany?.trade_name || selectedCompany?.corporate_name || "Selecione a Empresa") : "Sem Empresa Vinculada"}
               >
-                <Building2 size={16} className={hasAssignedCompany ? "text-slate-500" : "text-amber-500"} />
-                <span className={`text-sm font-medium truncate max-w-[150px] ${hasAssignedCompany ? "text-slate-700" : "text-amber-700"}`}>
+                <Building2 size={15} className={`shrink-0 ${hasAssignedCompany ? "text-slate-500" : "text-amber-500"}`} />
+                <span className={`text-xs sm:text-sm font-medium truncate max-w-[96px] sm:max-w-[155px] md:max-w-[200px] ${hasAssignedCompany ? "text-slate-700" : "text-amber-700"}`}>
                   {hasAssignedCompany 
                     ? (selectedCompany?.trade_name || selectedCompany?.corporate_name || "Selecione a Empresa")
-                    : "Sem Empresa Vinculada"}
+                    : "Sem Empresa"}
                 </span>
-                <ChevronDown size={14} className="text-slate-400" />
+                <ChevronDown size={14} className="text-slate-400 shrink-0" />
               </button>
 
               {companyDropdownOpen && (
-                <div className="absolute top-full right-0 mt-2 w-64 bg-white rounded-xl shadow-xl shadow-slate-200/50 border border-slate-100 py-2 z-50 animate-in fade-in slide-in-from-top-2">
+                <div className="absolute top-full right-0 mt-2 w-[min(18rem,calc(100vw-1.5rem))] bg-white rounded-xl shadow-xl shadow-slate-200/50 border border-slate-100 py-2 z-50 animate-in fade-in slide-in-from-top-2">
                   <div className="px-3 py-2 text-xs font-bold text-slate-400 uppercase tracking-wider">
                     Alternar Empresa
                   </div>
@@ -325,6 +330,7 @@ export default function DashboardLayout() {
                     {companies.map(company => (
                       <button
                         key={company.id}
+                        type="button"
                         onClick={() => {
                           setSelectedCompanyId(company.id);
                           setCompanyDropdownOpen(false);
@@ -363,12 +369,12 @@ export default function DashboardLayout() {
             )}
 
             <NotificationBell />
-            <div className="hidden sm:flex items-center gap-3 pl-3 ml-1 border-l border-slate-200 relative z-50">
-              <div className="text-right">
-                <p className="text-sm font-semibold text-slate-800 capitalize">{userName}</p>
-                <p className="text-[11px] text-slate-400">{user?.email}</p>
+            <div className="flex items-center gap-2.5 pl-2 sm:pl-3 ml-0.5 sm:ml-1 border-l border-slate-200 relative z-50">
+              <div className="hidden md:block text-right">
+                <p className="text-sm font-semibold text-slate-800 capitalize leading-tight">{userName}</p>
+                <p className="text-[11px] text-slate-400 leading-tight">{user?.email}</p>
               </div>
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center text-white font-bold text-xs shadow-sm">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary-400 to-primary-600 flex items-center justify-center text-white font-bold text-xs shadow-sm shrink-0">
                 {userInitial}
               </div>
             </div>
@@ -376,8 +382,8 @@ export default function DashboardLayout() {
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 overflow-auto">
-          <div className="p-4 lg:p-8 max-w-[1800px] mx-auto">
+        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
+          <div className="p-3 sm:p-5 lg:p-8 max-w-[1800px] mx-auto w-full min-w-0">
             {showPendingCompany ? (
               <PendingCompanyAssignment />
             ) : (

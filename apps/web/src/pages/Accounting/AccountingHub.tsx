@@ -255,24 +255,24 @@ export default function AccountingHub() {
   };
 
   return (
-    <div className="space-y-6 animate-fade-up">
+    <div className="space-y-6 animate-fade-up min-w-0 max-w-full">
       {/* Cabeçalho e Seletor de Competência */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 font-display flex items-center gap-2">
-            <Landmark className="text-primary-600" size={26} />
-            Contabilização Enterprise, Bancos & Obrigações
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-display flex items-center gap-2">
+            <Landmark className="text-primary-600 shrink-0" size={24} />
+            <span>Contabilização Enterprise, Bancos & Obrigações</span>
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Rateio Multi-CC/CNO, Provisões Reais Acumuladas, Exportadores ERP, CNAB 240/PIX/Retorno e Informe RFB.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0 w-full lg:w-auto">
           <select
             value={selectedPeriodId}
             onChange={(e) => setSelectedPeriodId(e.target.value)}
-            className="input min-w-[240px]"
+            className="input w-full sm:w-auto sm:min-w-[260px]"
           >
             <option value="">Selecione a competência...</option>
             {periods.map((p) => (
@@ -281,7 +281,11 @@ export default function AccountingHub() {
               </option>
             ))}
           </select>
-          <button onClick={loadCurrentTabData} className="btn-secondary flex items-center gap-2">
+          <button
+            type="button"
+            onClick={loadCurrentTabData}
+            className="btn-secondary flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          >
             <RefreshCw size={16} /> Atualizar
           </button>
         </div>

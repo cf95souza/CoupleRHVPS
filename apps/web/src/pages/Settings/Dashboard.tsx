@@ -74,55 +74,55 @@ export default function SettingsDashboard() {
 
   const getTabClass = (tab: Tab) => {
     return activeTab === tab
-      ? "w-full flex items-center gap-3 px-4 py-3 bg-primary-50 text-primary-700 rounded-xl font-bold text-sm shadow-sm transition-colors text-left border border-primary-100"
-      : "w-full flex items-center gap-3 px-4 py-3 bg-transparent text-slate-600 hover:bg-slate-50 rounded-xl font-medium text-sm transition-colors text-left border border-transparent hover:border-slate-200";
+      ? "shrink-0 lg:w-full flex items-center gap-2.5 lg:gap-3 px-3.5 lg:px-4 py-2.5 lg:py-3 bg-primary-50 text-primary-700 rounded-xl font-bold text-xs sm:text-sm shadow-sm transition-colors text-left border border-primary-100 whitespace-nowrap cursor-pointer"
+      : "shrink-0 lg:w-full flex items-center gap-2.5 lg:gap-3 px-3.5 lg:px-4 py-2.5 lg:py-3 bg-white lg:bg-transparent text-slate-600 hover:bg-slate-50 rounded-xl font-medium text-xs sm:text-sm transition-colors text-left border border-slate-200 lg:border-transparent hover:border-slate-200 whitespace-nowrap cursor-pointer";
   };
 
   const getIconClass = (tab: Tab) => {
-    return activeTab === tab ? "text-primary-600" : "text-slate-400";
+    return activeTab === tab ? "text-primary-600 shrink-0" : "text-slate-400 shrink-0";
   };
 
   return (
-    <div className="animate-fade-up">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
+    <div className="animate-fade-up min-w-0 max-w-full">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 lg:mb-8 gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 font-display">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-display">
             Configurações Globais
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Preferências, segurança e parâmetros gerais do tenant
           </p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-        {/* Sidebar Settings Menu */}
-        <div className="col-span-1 space-y-1">
-          <button onClick={() => setActiveTab('gerais')} className={getTabClass('gerais')}>
-            <Settings size={18} className={getIconClass('gerais')} /> Gerais
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-5 lg:gap-8">
+        {/* Sidebar Settings Menu (barra horizontal rolável em Celular/Tablet, sidebar vertical em Desktop) */}
+        <div className="lg:col-span-1 flex lg:flex-col gap-2 lg:gap-1 overflow-x-auto pb-1 lg:pb-0">
+          <button type="button" onClick={() => setActiveTab('gerais')} className={getTabClass('gerais')}>
+            <Settings size={17} className={getIconClass('gerais')} /> Gerais
           </button>
-          <button onClick={() => setActiveTab('perfis')} className={getTabClass('perfis')}>
-            <Users size={18} className={getIconClass('perfis')} /> Acessos e Perfis
+          <button type="button" onClick={() => setActiveTab('perfis')} className={getTabClass('perfis')}>
+            <Users size={17} className={getIconClass('perfis')} /> Acessos e Perfis
           </button>
-          <button onClick={() => setActiveTab('seguranca')} className={getTabClass('seguranca')}>
-            <Shield size={18} className={getIconClass('seguranca')} /> Segurança (MFA)
+          <button type="button" onClick={() => setActiveTab('seguranca')} className={getTabClass('seguranca')}>
+            <Shield size={17} className={getIconClass('seguranca')} /> Segurança (MFA)
           </button>
-          <button onClick={() => setActiveTab('notificacoes')} className={getTabClass('notificacoes')}>
-            <Bell size={18} className={getIconClass('notificacoes')} /> Notificações
+          <button type="button" onClick={() => setActiveTab('notificacoes')} className={getTabClass('notificacoes')}>
+            <Bell size={17} className={getIconClass('notificacoes')} /> Notificações
           </button>
-          <button onClick={() => setActiveTab('certificados')} className={getTabClass('certificados')}>
-            <Key size={18} className={getIconClass('certificados')} /> Certificados eSocial
+          <button type="button" onClick={() => setActiveTab('certificados')} className={getTabClass('certificados')}>
+            <Key size={17} className={getIconClass('certificados')} /> Certificados eSocial
           </button>
-          <button onClick={() => setActiveTab('exportar')} className={getTabClass('exportar')}>
-            <Database size={18} className={getIconClass('exportar')} /> Exportar Dados
+          <button type="button" onClick={() => setActiveTab('exportar')} className={getTabClass('exportar')}>
+            <Database size={17} className={getIconClass('exportar')} /> Exportar Dados
           </button>
-          <button onClick={() => setActiveTab('alertas')} className={getTabClass('alertas')}>
-            <Activity size={18} className={getIconClass('alertas')} /> Alertas & Observabilidade
+          <button type="button" onClick={() => setActiveTab('alertas')} className={getTabClass('alertas')}>
+            <Activity size={17} className={getIconClass('alertas')} /> Alertas & Observabilidade
           </button>
         </div>
 
         {/* Content Area */}
-        <div className="col-span-1 md:col-span-3">
+        <div className="lg:col-span-3 min-w-0">
           
           {activeTab === 'gerais' && (
             <div className="card overflow-hidden animate-in fade-in slide-in-from-bottom-2">

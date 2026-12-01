@@ -333,30 +333,33 @@ export default function RolesAndProfilesTab() {
             </div>
           </div>
           
-          <div className="flex items-center bg-slate-100 p-1 rounded-lg">
+          <div className="flex items-center bg-slate-100 p-1 rounded-lg overflow-x-auto max-w-full shrink-0">
             <button 
+              type="button"
               onClick={() => setActiveSubTab('usuarios')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-md transition-all ${
+              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSubTab === 'usuarios' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
               }`}
             >
               Usuários ({users.length})
             </button>
             <button 
+              type="button"
               onClick={() => setActiveSubTab('perfis')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-md transition-all ${
+              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSubTab === 'perfis' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
               }`}
             >
-              Perfis de Acesso ({roles.length})
+              Perfis ({roles.length})
             </button>
             <button 
+              type="button"
               onClick={() => setActiveSubTab('sessoes')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-md transition-all flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSubTab === 'sessoes' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
               }`}
             >
-              <Laptop size={13} />
+              <Laptop size={13} className="shrink-0" />
               <span>Sessões Ativas</span>
             </button>
           </div>
@@ -371,21 +374,22 @@ export default function RolesAndProfilesTab() {
           </div>
         ) : activeSubTab === 'usuarios' ? (
           <div className="space-y-4">
-            <div className="flex justify-between items-center mb-4">
-              <div>
+            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-4">
+              <div className="min-w-0">
                 <h3 className="font-bold text-slate-800">Usuários Vinculados à Organização</h3>
                 <p className="text-xs text-slate-500">Controle de credenciais, papéis, escopo organizacional e colaboradores vinculados</p>
               </div>
               <button 
+                type="button"
                 onClick={() => setIsCreateUserModalOpen(true)}
-                className="bg-primary-600 hover:bg-primary-700 text-white font-semibold py-2 px-4 rounded-lg shadow-sm text-sm flex items-center gap-2 transition-colors cursor-pointer">
-                <UserPlus size={16} />
+                className="bg-primary-600 hover:bg-primary-700 text-white font-semibold py-2 px-4 rounded-lg shadow-sm text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0">
+                <UserPlus size={16} className="shrink-0" />
                 <span>+ Criar Usuário</span>
               </button>
             </div>
             
-            <div className="border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-              <table className="w-full text-left border-collapse">
+            <div className="border border-slate-200 rounded-xl overflow-x-auto shadow-xs">
+              <table className="w-full min-w-[680px] text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200">
                     <th className="px-4 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Usuário</th>
