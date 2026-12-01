@@ -782,8 +782,36 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       dataToInsert.tenant_id = request.user.tenant_id;
     }
 
-    let conflictCol = explicitConflict || (dataToInsert.id ? 'id' : (resolvedTable === 'terminations' ? 'contract_id' : 'id'));
-    conflictCol = conflictCol.replace(/[^a-zA-Z0-9_]/g, '');
+    const rawConflict =
+      typeof explicitConflict === 'string' && explicitConflict.trim().length > 0
+        ? explicitConflict
+        : dataToInsert.id
+        ? 'id'
+        : resolvedTable === 'terminations'
+        ? 'contract_id'
+        : 'id';
+
+    const conflictCols = rawConflict
+      .split(',')
+      .map((c: string) => c.trim().replace(/[^a-zA-Z0-9_]/g, ''))
+      .filter(Boolean);
+
+    if (conflictCols.length === 0) {
+      conflictCols.push('id');
+    }
+
+    if (resolvedTable === 'payroll_periods') {
+      const y = Number(dataToInsert.year);
+      const m = Number(dataToInsert.month);
+      if (!dataToInsert.competence_date && y && m) {
+        dataToInsert.competence_date = `${y}-${String(m).padStart(2, '0')}-01`;
+      }
+      if (!dataToInsert.payment_date && y && m) {
+        const nextMonth = m === 12 ? 1 : m + 1;
+        const nextYear = m === 12 ? y + 1 : y;
+        dataToInsert.payment_date = `${nextYear}-${String(nextMonth).padStart(2, '0')}-05`;
+      }
+    }
 
     if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
       dataToInsert.variables = JSON.stringify(dataToInsert.variables);
@@ -792,13 +820,14 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     const placeholders = cols.map((_, i) => `$${i + 1}`);
     const vals = cols.map((c) => dataToInsert[c]);
 
-    const updateCols = cols.filter((c) => c !== conflictCol && c !== 'id' && c !== 'created_at');
+    const updateCols = cols.filter((c) => !conflictCols.includes(c) && c !== 'id' && c !== 'created_at');
     const updateClauses = updateCols.map((c) => `"${c}" = EXCLUDED."${c}"`).join(', ');
+    const conflictTargetSql = conflictCols.map((c) => `"${c}"`).join(', ');
 
     const sql = `
       INSERT INTO public."${resolvedTable}" (${cols.map((c) => `"${c}"`).join(', ')})
       VALUES (${placeholders.join(', ')})
-      ON CONFLICT ("${conflictCol}") DO UPDATE SET ${updateClauses.length > 0 ? updateClauses : `"${conflictCol}" = EXCLUDED."${conflictCol}"`}
+      ON CONFLICT (${conflictTargetSql}) DO UPDATE SET ${updateClauses.length > 0 ? updateClauses : `"${conflictCols[0]}" = EXCLUDED."${conflictCols[0]}"`}
       RETURNING *;
     `;
 

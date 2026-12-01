@@ -117,41 +117,13 @@ export default function () {
         toast.error(`Erro Períodos: ${pError.message || '400 Bad Request'}`);
       }
 
-      let currentPeriods = pData as PayrollPeriod[] || [];
-      
-      if (selectedCompanyId && (!currentPeriods || !currentPeriods.find(p => p.month === currentMonth && p.year === currentYear))) {
-         const { error: insertError } = await supabase.from("payroll_periods").upsert({
-          tenant_id: tenantData.tenant_id,
-          company_id: selectedCompanyId,
-          month: currentMonth,
-          year: currentYear,
-          type: "MONTHLY"
-        }, { onConflict: 'tenant_id, company_id, month, year, type', ignoreDuplicates: true });
-        
-        if (insertError) {
-          console.error("ERRO NO INSERT DO PERIODO:", insertError);
-          toast.error(`Erro ao criar período atual no banco: ${insertError.message}`);
-        }
-        
-        let updateQuery = supabase
-          .from("payroll_periods")
-          .select("*")
-          .eq("tenant_id", tenantData.tenant_id);
-          
-        if (selectedCompanyId) {
-          updateQuery = updateQuery.eq("company_id", selectedCompanyId);
-        }
-          
-        const { data: updatedPData } = await updateQuery
-          .order("year", { ascending: false })
-          .order("month", { ascending: false });
-          
-        currentPeriods = (updatedPData as PayrollPeriod[]) || [];
-      }
-      
+      const currentPeriods = (pData as PayrollPeriod[]) || [];
       setPeriods(currentPeriods);
       if (currentPeriods.length > 0) {
         selectPeriod(currentPeriods[0]);
+      } else {
+        setActivePeriod(null);
+        setEvents([]);
       }
 
       // 2. Fetch Contracts
