@@ -71,7 +71,9 @@ const ALLOWED_TABLES = new Set([
   'stored_files',
   'tenants',
   'tenant_users',
+  'tenant_user_scopes',
   'tenant_settings',
+  'user_profiles',
   'roles',
   'permissions',
   'role_permissions',
@@ -86,6 +88,7 @@ const ALLOWED_RPC = new Set([
   'register_time_punch',
   'generate_vacation_periods',
   'update_tenant_user_access',
+  'list_tenant_users_with_profiles',
   'can_access_contract',
   'has_permission',
   'update_worker_document_status',
@@ -446,6 +449,21 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
           )
           FROM public.permissions perm
           WHERE perm.id = (to_jsonb("root".*) ->> 'permission_id')::uuid) AS permissions`
+      );
+    }
+
+    // 13. Relação com roles (para tenant_users)
+    if (lowerSelect.includes('roles') && resolvedTable !== 'roles') {
+      selectColumns.push(
+        `(SELECT json_build_object(
+            'id', rl.id,
+            'name', rl.name,
+            'slug', rl.slug,
+            'description', rl.description,
+            'is_system', rl.is_system
+          )
+          FROM public.roles rl
+          WHERE rl.id = (to_jsonb("root".*) ->> 'role_id')::uuid) AS roles`
       );
     }
 
