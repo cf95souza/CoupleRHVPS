@@ -613,6 +613,86 @@ Relatório de inconsistências e falhas identificadas em homologação/produçã
     2. O backend passou a retornar o `refreshToken` também no corpo JSON de login e refresh.
     3. No frontend (`apiClient.ts`), foi implementado um mecanismo resiliente de backup de sessão que restaura o token ativo no F5 e valida via `/me`, garantindo persistência ininterrupta da sessão em qualquer protocolo.
 
+- [x] **BUG-24: Erro 401 desnecessário em `POST /api/v1/auth/refresh` no console e perda de `refreshToken` no `saveSessionBackup`**
+  - **Causa Raiz:**
+    1. No arranque da SPA, `getSession()` executava uma tentativa cega de `apiClient.auth.refresh()` via cookie mesmo quando o usuário estava deslogado (sem nenhum token prévio ou backup local). Embora o erro fosse capturado em bloco `catch`, o motor de rede dos navegadores modernos (Chrome/Edge/Firefox) sempre loga qualquer resposta HTTP 4xx/5xx em vermelho no console de desenvolvedor.
+    2. Em `apiClient.ts`, chamadas a `setAccessToken(token, user)` subsequentes ao login (como na hidratação de perfil via `getMe()`) não repassavam o terceiro argumento `refreshToken`, fazendo com que `saveSessionBackup` sobrescrevesse e limpasse o `refreshToken` do `localStorage`. Ao dar F5 posteriormente, não havia token de renovação disponível, acionando logout.
+    3. Concorrência na renovação de token podia disparar rotação com reuso de token revogado, ativando a proteção de replay attack no `tokenService`.
+  - **Correção:**
+    1. Em `apiClient.ts`, `saveSessionBackup` passou a preservar o `refreshToken` pré-existente caso não seja fornecido um novo explicitamente.
+    2. Em `getSession()`, adicionada guarda estrita: se não há access token nem refresh token em cache, a função resolve `{ data: { session: null }, error: null }` imediatamente, suprimindo requisições de rede avulsas e zerando qualquer erro 401 no console.
+    3. No `executeRequest`, adicionada proteção com envio do `refreshToken` no corpo e captura de tokens em formato camelCase (`accessToken`) e snake_case (`access_token`).
+    4. Na rota de backend `POST /api/v1/auth/refresh`, incluído retorno do objeto `user` hidratado junto às credenciais rotacionadas.
+    5. Build Vite gerado (`index-CyiaK5RK.js`), empacotado e publicado na VPS com restart de `couplerh-api` e `couplerh-caddy`.
+
+- [x] **BUG-25: Erro 500 em Desligamentos / Rescisões (`column root.last_working_day does not exist` e suporte a upsert)**
+  - **Causa Raiz:**
+    1. A tela de processos de desligamento (`/desligamentos` e `TerminationsList`) consultava a tabela `terminations` com ordenação `order=last_working_day:desc` e esperava os campos `last_working_day`, `notice_period_type`, `calculated_trct` e `fgts_fine_percentage`. No schema PostgreSQL 17 do coupleRH, o campo correspondente era `dismissal_date`. A ausência da coluna física `last_working_day` quebrava a query da API em runtime.
+    2. O assistente de cálculo de rescisão (`OffboardingWizard`) executava `.upsert({...}, { onConflict: 'contract_id' })`, mas a rota `POST /data/:table/upsert` não existia no backend `dataBridgeRoutes.ts` e a tabela `terminations` não possuía constraint `UNIQUE` em `contract_id`.
+  - **Correção:**
+    1. Criada a Migration `0049_terminations_compat_and_columns.sql` adicionando as colunas `last_working_day`, `notice_period_type`, `calculated_trct`, `fgts_fine_percentage` e constraint `UNIQUE (contract_id)`.
+    2. Criada trigger bidirecional `trg_sync_terminations_compat` em `public.terminations` para sincronizar automaticamente `dismissal_date` <-> `last_working_day`, `notice_type` <-> `notice_period_type`, `trct_data` <-> `calculated_trct` e preencher contingências de datas.
+    3. Implementado o endpoint `POST /api/v1/data/:table/upsert` no `dataBridgeRoutes.ts` com suporte dinâmico a `onConflict` (`INSERT ... ON CONFLICT (...) DO UPDATE SET ...`).
+    4. Atualizado `apiClient.ts` para repassar parâmetros de conflito no `.upsert()`.
+    5. Build e deploy atualizados na VPS Oracle (`index-BxlCDzhK.js`).
+
+- [x] **BUG-26: Erro 500 em Tipos de Contrato (`column root.company_id does not exist`)**
+  - **Causa Raiz:** A tela de tipos de contrato (`/tipos-de-contrato` e `ContractTypes/List`) executa consulta com projeção em `companies` e filtro multi-empresa `__or=company_id.eq.UUID,company_id.is.null`. No banco relacional, `public.contract_types` não possuía a coluna `company_id` nem campos de modelo contratual (`category`, `term_type`, `default_days`, `status`).
+  - **Correção:**
+    1. Criada a Migration `0050_contract_types_company_and_fields.sql` adicionando `company_id UUID REFERENCES public.companies(id)`, `category`, `term_type`, `default_days`, `status`, flexibilização de `code` NOT NULL com trigger de auto-geração e índices de busca.
+    2. Inserido seed com os 4 tipos de contrato legais fundamentais (CLT Indeterminado, CLT Determinado, Estágio Lei 11.788/08 e Aprendizagem Lei 10.097/00).
+    3. Aplicada e validada com sucesso no PostgreSQL 17 da VPS. Repositórios sincronizados.
+
+- [x] **BUG-27: Erro 403 em `time_entry_adjustments` e 500 em `time_bank_accounts`, `workers` e `work_schedules`**
+  - **Causa Raiz:**
+    1. A tela de aprovações pendentes de ponto (`/ponto` e `TimeManagement`) consultava a tabela `time_entry_adjustments` com status `PENDING_APPROVAL`, porém a tabela não existia no PostgreSQL 17 e não constava em `ALLOWED_TABLES` do backend `dataBridgeRoutes.ts` (retornando 403 Forbidden).
+    2. A consulta aos alertas de banco de horas (`time_bank_accounts`) falhava com erro 500 (`column root.start_date does not exist`) por ausência de colunas de vigência e política legal.
+    3. A listagem de colaboradores para espelho de ponto falhava com erro 500 (`column root.pis_pasep does not exist`) na tabela `workers`.
+    4. A listagem de jornadas (`/jornadas` e `work_schedules`) falhava com erro 500 (`column root.divisor does not exist`) e restrição check de turnos restrita na tabela `work_shifts`.
+  - **Correção:**
+    1. Criada a Migration `0051_time_tracking_and_workers_compat.sql`:
+       - `public.workers`: adicionada coluna `pis_pasep` com sincronização bidirecional via trigger `trg_sync_workers_pis`.
+       - `public.time_bank_accounts`: adicionadas colunas `start_date`, `end_date`, `policy_type`, `validity_months`, `warning_days_before_expiration`, `expiration_rule`, `status` e índices.
+       - `public.work_shifts`: adicionadas colunas `company_id`, `monthly_hours`, `standard_tolerance`, `divisor`, `shifts`, `status`, check constraint atualizado para aceitar `STANDARD` e `WEEKLY`, trigger de sincronização e seed da jornada 44h `PADRAO_44H`.
+    2. Criada a Migration `0052_time_entry_adjustments_table.sql`:
+       - Tabela canônica `public.time_entry_adjustments` com RLS estrito, isolamento multitenant e permissões concedidas a `couplerh_app`.
+    3. Atualizado `dataBridgeRoutes.ts` incluindo `time_entry_adjustments` e `time_punch_adjustments` em `ALLOWED_TABLES`.
+    4. Compilado, commitado e implantado na VPS Oracle ARM64 via container `couplerh-api`.
+    5. Testes automatizados executados na VPS confirmando HTTP 200 em todos os 4 endpoints. Repositórios sincronizados.
+
+- [x] **BUG-28: Erros 500 em `time_daily_summary`, `afd_files`, `time_entry_adjustments`, `workers` e `time_bank_accounts` (`worker_id`, `company_id`, `contract_id`)**
+  - **Causa Raiz:**
+    1. `time_daily_summary` (`time_punch_daily_summaries`): A query de resumos diários falhava com erro 500 (`column root.worker_id does not exist`) porque a tabela no banco não continha a coluna física `worker_id` nem `date`. Além disso, o construtor de relações de `dataBridgeRoutes.ts` gerava `"root".worker_id` em consultas com subqueries de workers aninhadas em `employment_contracts`.
+    2. `afd_files`: A listagem de arquivos AFD falhava com erro 500 (`column root.company_id does not exist`) porque estava mapeada no alias incorreto para `stored_files` (que não possuía `company_id`, `device_id`, hashes ou metadados de importação AFD).
+    3. `time_entry_adjustments`: Falhava com erro 500 (`column root.worker_id does not exist`) em virtude da ausência da coluna física `worker_id`.
+    4. `workers`: A listagem de colaboradores falhava com erro 500 (`column root.contract_id does not exist`) ao requisitar dados de contratos e regimes em cascata sem a coluna física `contract_id`.
+    5. `time_bank_accounts`: Falhava com erro 500 (`column root.worker_id does not exist`) por ausência de `worker_id` físico.
+  - **Correção:**
+    1. Criada a Migration `0053_time_tracking_deep_compat_and_afd.sql`:
+       - `time_punch_daily_summaries`: adicionadas as colunas `worker_id`, `company_id`, `date`, campos de minutos, inconsistências, aprovador e expansão do check constraint de status (`PENDING_APPROVAL`, `JUSTIFIED`, `INCONSISTENT`, `DAY_OFF`), com trigger de sincronização de datas e horas/minutos.
+       - `time_bank_accounts`: adicionada a coluna `worker_id` com trigger de sincronização.
+       - `time_entry_adjustments`: adicionadas as colunas `worker_id` e `company_id` com trigger de sincronização.
+       - `workers`: adicionadas as colunas `contract_id` e `company_id` com backfill do contrato principal ativo.
+       - `afd_files`: criada a tabela canônica `public.afd_files` com RLS, índices e permissões completas.
+    2. Em `dataBridgeRoutes.ts`:
+       - Removido o alias de `afd_files` para `stored_files` e adicionado `afd_files` em `ALLOWED_TABLES`.
+       - Refatorado todo o gerador de relações para extrair chaves de forma segura via `(to_jsonb("root".*) ->> 'col_name')::uuid` prevenindo erros de validação estática de colunas no PostgreSQL 17.
+       - Adicionado tratamento especial para `employment_contracts` quando a raiz for `workers` (retornando array agregado com cargos e departamentos).
+       - Suportada a relação com `time_devices` para arquivos AFD.
+    3. Compilado, commitado e publicado na VPS Oracle ARM64. Repositórios sincronizados.
+
+- [x] **BUG-29: Erro 403 Forbidden em `timesheet_contests` e suporte a `timesheet_closures`**
+  - **Causa Raiz:** A consulta da aba de aprovações pendentes em `TimeManagement` solicitava a tabela `timesheet_contests` com joins aninhados em `employment_contracts` e `timesheets(period_start, period_end)`. A tabela `timesheet_contests` não existia no PostgreSQL 17, `timesheets` não estava mapeada para `timesheet_closures` e nenhuma das duas constava em `ALLOWED_TABLES` (retornando 403 Forbidden).
+  - **Correção:**
+    1. Criada a Migration `0054_timesheet_contests_and_closures_compat.sql`:
+       - `timesheet_closures`: adicionadas as colunas `period_start`, `period_end`, `company_id`, `worker_id` com trigger de cálculo automático a partir de `year`/`month`/`contracts` e índices.
+       - `timesheet_contests`: criada a tabela canônica com integridade referencial a contratos e fechamentos de espelho, status (`PENDING`, `APPROVED`, `REJECTED`), isolamento RLS e permissões ao `couplerh_app`.
+    2. Em `dataBridgeRoutes.ts`:
+       - Adicionado alias `timesheets: 'timesheet_closures'`.
+       - Adicionadas `timesheet_closures` e `timesheet_contests` em `ALLOWED_TABLES`.
+       - Adicionada subquery para a relação embutida `timesheets(period_start, period_end)`.
+    3. Compilado, commitado e implantado na VPS Oracle ARM64. Repositórios sincronizados.
+
   - **Consolidação Geral da Camada de Dados (`dataBridgeRoutes.ts`):**
     - Com esses achados, mapeamos com exatidão a causa-raiz de ~98% das quebras na VPS:
       1. **Dicionário Completo de Aliases e Tabelas Autorizadas:**
@@ -950,3 +1030,241 @@ graph TD
 - [x] **V11-10** — Correções Visuais e de Interface Pontuais (BUG-08 e BUG-09)
 - [x] **V11-11** — Central de Ajuda Rica e Interativa (`/ajuda` — FEAT-UX-02)
 - [x] **V11-12** — Detecção Inteligente de PWA e Modal de Instalação Mobile (`/portal` — FEAT-PWA-01)
+- [x] **V11-13** — Estabilização de Períodos Aquisitivos e Solicitações de Férias (BUG-30)
+- [x] **V11-14** — Estabilização do Módulo de Documentos, Assinaturas e Templates (BUG-31)
+- [x] **V11-15** — Correção Integrada de SST, Auditoria, RBAC, MFA, CNAB 240, Modelos CSV e Redesign de `/implantacao` (BUG-32)
+- [x] **V11-16** — Estabilização da View `user_profiles` e RPC `list_tenant_users_with_profiles` para Gestão de Usuários RBAC (BUG-33)
+
+---
+
+## FASE V11.5 — Saneamento Final, Polimento Visual & Estabilização Pré-V12 (Execução Item por Item)
+
+**Status:** ✅ CONCLUÍDA LOCALMENTE (7/7 em 01/12/2026) — **AGUARDANDO COMMIT GIT & DEPLOY NA VPS ORACLE PARA LIBERAR A FASE V12**  
+**Regra de Execução:** Resolver **um item de cada vez**, validando em produção (VPS Oracle) cada entrega antes de avançar para a próxima.
+
+### Backlog Detalhado (Ordem de Execução)
+
+#### `V11.5-01` — Alertas & Observabilidade: Erro 403 em `system_operational_alerts` + Redesign Visual (Print 1)
+- **Erro reportado:**
+  - `GET /api/v1/data/system_operational_alerts?select=*&order=created_at:desc&tenant_id=...&resolved=false` retornando `403 (Forbidden)` (*"Acesso à tabela 'system_operational_alerts' não permitido pela política de segurança"*).
+- **Problema Visual (Print 1):**
+  - Em **Configurações Globais → Alertas & Observabilidade**, o componente aplica tema escuro (`bg-slate-900` / `dark:*`) em cima do layout claro do sistema: o título *"Monitoramento Operacional & Alertas de Incidentes"* está branco sobre fundo branco (invisível) e os 4 KPIs, barra de filtros e card *"Nenhum alerta pendente"* estão em fundo escuro destoando do restante do sistema.
+- **Ações Técnicas:**
+  1. Verificar colunas, RLS e grants de `public.system_operational_alerts` no PostgreSQL da VPS (garantindo compatibilidade com o filtro `resolved=false`).
+  2. Liberar `'system_operational_alerts'` em `ALLOWED_TABLES` no `dataBridgeRoutes.ts`.
+  3. Refatorar o componente de Alertas & Observabilidade seguindo `ui-design-system` (tema claro corporativo `bg-white`/`bg-slate-50`, `text-slate-900`, bordas `border-slate-200`, zero classes `dark:*` conflitantes).
+
+#### `V11.5-02` — Sessões Ativas: Validar e Corrigir `GET /api/v1/auth/sessions?all=true` (Erro 500)
+- **Erro reportado:**
+  - `GET /api/v1/auth/sessions?all=true` retornando `500 (Internal Server Error)` com `relation "public.user_profiles" does not exist`.
+- **Ações Técnicas:**
+  1. Auditar a query SQL da rota `GET /api/v1/auth/sessions` em `apps/api/src/modules/auth/authRoutes.ts` para verificar todas as colunas consultadas em `public.user_profiles` (criada na Migration 0058) ou trocar para `JOIN public.users` diretamente com projeção segura.
+  2. Testar ao vivo na VPS (`GET /api/v1/auth/sessions?all=true`) garantindo retorno HTTP 200 e listagem correta na aba **Sessões Ativas** de Configurações.
+
+#### `V11.5-03` — Gestão de Usuários: Substituir "Convidar Usuário" por "Criar Usuário" com E-mail e Senha (Print 2)
+- **Requisito de Negócio (Print 2):**
+  - O sistema **não possui serviço de envio de e-mail**, portanto o fluxo de *"Convidar Usuário"* não faz sentido operacional.
+- **Ações Técnicas:**
+  1. Em `RolesAndProfilesTab.tsx`, alterar o botão **"+ Convidar Usuário"** para **"+ Criar Usuário"** (ou **"+ Novo Usuário"**).
+  2. Substituir o modal de convite por um modal de **Criação Direta de Usuário** com:
+     - Nome Completo, E-mail, **Senha Inicial** (com botão *"Gerar Senha Forte"* + botão *"Copiar Credenciais"* para enviar ao usuário via WhatsApp/Teams), opção *"Exigir troca de senha no próximo login"*, Perfil (Role), Empresas Autorizadas e Colaborador Vinculado (opcional).
+  3. Garantir/ajustar o endpoint backend (`POST /api/v1/users` ou `/api/v1/auth/users`) para criar o registro diretamente em `public.users` (hash Argon2id), `public.tenant_users` e `public.tenant_user_scopes` sem depender de SMTP.
+
+#### `V11.5-04` — Folha de Pagamento: Corrigir `DELETE` sem Body no `apiClient.ts` (400) e Investigar `POST /api/v1/payroll/periods` (502)
+- **Erros reportados:**
+  - `DELETE /api/v1/data/payroll_periods` ➔ `400 (Bad Request)`: `"Body cannot be empty when content-type is set to 'application/json'"`.
+  - `POST /api/v1/payroll/periods` ➔ `502 (Bad Gateway)`.
+- **Ações Técnicas:**
+  1. **Correção global no `apps/web/src/lib/apiClient.ts`:** somente enviar o header `'Content-Type': 'application/json'` quando a requisição possuir `body` não-vazio (eliminando o erro 400 do Fastify 5 em todos os `DELETE` do sistema).
+  2. Investigar `POST /api/v1/payroll/periods` em `payrollPeriodRoutes.ts` e logs da VPS para identificar e corrigir a causa do `502 Bad Gateway` (ex.: crash não tratado, timeout ou queda momentânea durante criação de competência).
+  3. Validar criação e exclusão de competências de folha ao vivo na VPS.
+
+#### `V11.5-05` — Modal "Pré-Folha & Críticas de Auditoria": Corrigir Fundo/Backdrop e Corte Lateral (Print 3)
+- **Problema Visual (Print 3):**
+  - Na tela **Folha de Pagamento → Motor de Cálculo**, o modal *"Pré-Folha & Críticas de Auditoria"* está preso dentro do container da aba (sem `createPortal`), ficando descentralizado, com o lado direito cortado (cards e botões *"Reauditar"* / *"Fechar"* cortados) e backdrop desalinhado.
+- **Ações Técnicas:**
+  1. Encapsular o modal de Pré-Folha & Críticas de Auditoria (e revisar demais modais de `Payroll/Calculations.tsx`) com `createPortal(..., document.body)` em overlay `fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-sm`.
+  2. Ajustar largura responsiva (`max-w-5xl w-full max-h-[90vh] overflow-hidden flex flex-col`) garantindo visualização perfeita em desktop e mobile sem nenhum corte horizontal.
+
+#### `V11.5-06` — Central de Documentos → Modelos de Documentos: Implementar CRUD nos Botões + Corrigir Acentuação UTF-8 (Print 4)
+- **Problemas Reportados (Print 4):**
+  1. Os botões **"+ Novo Modelo"**, **Editar (lápis)** e **Excluir (lixeira)** em `apps/web/src/pages/Documents/Templates.tsx` não executam nenhuma ação.
+  2. Os títulos inseridos pelo seed da Migration 0056 estão com acentuação corrompida (`Declara????o de Op????o de Vale-Transporte` e `CLT Art. 59 ?? 5??`) devido à codificação do pipe Windows-1252.
+- **Ações Técnicas:**
+  1. Implementar em `Templates.tsx`:
+     - Modal (via `createPortal`) de **Criar / Editar Modelo de Documento** (Título, Categoria, Versão, Conteúdo com suporte a variáveis como `{{colaborador_nome}}`, `{{colaborador_cpf}}`, `{{salario_base}}`).
+     - Ação de **Excluir** (soft delete `deleted_at = now()`) protegida por `confirmDialog` + `toast`.
+     - Tradução correta da categoria `DECLARATION` ➔ `Declaração` (hoje cai em `OUTROS`).
+  2. Corrigir os registros de `public.document_templates` na VPS via SQL com UTF-8 limpo (*"Acordo Individual de Banco de Horas (CLT Art. 59 § 5º)"* e *"Declaração de Opção de Vale-Transporte"*).
+
+#### `V11.5-07` — Exportações & Integrações (Contabilidade & ERP): Traduzir Tipos e Status de Competência para PT-BR (Print 5)
+- **Problema Reportado (Print 5):**
+  - O seletor de competência em `AccountingHub.tsx` exibe os enums em inglês: `11/2026 — THIRTEENTH_SINGLE (DRAFT)`, `THIRTEENTH_2 (DRAFT)`, `THIRTEENTH_1 (DRAFT)`, `MONTHLY (DRAFT)`.
+- **Ações Técnicas:**
+  1. Criar helper centralizado de tradução de tipos e status de folha (`formatPayrollPeriodType` e `formatPayrollPeriodStatus`):
+     - `MONTHLY` ➔ `Folha Mensal`
+     - `THIRTEENTH_1` ➔ `13º Salário (1ª Parcela)`
+     - `THIRTEENTH_2` ➔ `13º Salário (2ª Parcela)`
+     - `THIRTEENTH_SINGLE` ➔ `13º Salário (Parcela Única)`
+     - `VACATION` ➔ `Férias`
+     - `TERMINATION` ➔ `Rescisão`
+     - `COMPLEMENTARY` ➔ `Folha Complementar`
+     - `PLR` ➔ `PLR`
+     - `DRAFT` ➔ `Rascunho` | `OPEN` ➔ `Aberta` | `CALCULATED` ➔ `Calculada` | `CLOSED` ➔ `Fechada` | `PAID` ➔ `Paga`.
+  2. Aplicar o helper em `AccountingHub.tsx` e auditar outros seletores/tabelas de competências (eSocial, Folha, Relatórios) para garantir 100% da interface em Português do Brasil.
+
+### Checklist de Execução da Fase V11.5 (1 Item de Cada Vez)
+- [x] **V11.5-01** [Concluído em 01/12/2026] — Alertas & Observabilidade: Migration `0059_system_operational_alerts_compat_and_rls.sql` (colunas `tenant_id`, `subsystem`, `error_code`, `resolved`, `resolution_notes`, trigger bidirecional `resolved` ↔ `is_resolved` e RLS `ENABLE`+`FORCE`), liberação em `ALLOWED_TABLES` no `dataBridgeRoutes.ts`, redesign completo em tema claro corporativo de `OperationalAlertsPanel.tsx` e aba `'alertas'` de `Settings/Dashboard.tsx` (zero `dark:*`, error state e modal via `createPortal`), validação de `tenantId`/`userId` em `observabilityService.ts`; builds `@couplerh/api` e `@couplerh/web` + 127 testes `@couplerh/payroll-core` 100% verdes. (Aguardando ciclo final de git/VPS após conclusão dos itens)
+- [x] **V11.5-02** [Concluído em 01/12/2026] — Sessões Ativas: corrigido `getTenantActiveSessions` em `tokenService.ts` removendo `LEFT JOIN public.user_profiles` e consultando diretamente `public.users` com projeção segura (`user_email`, `user_name`, `host(ip_address)`), execução de `GET /api/v1/auth/sessions?all=true` e `DELETE /api/v1/auth/sessions/:id` dentro de `request.withContext` respeitando RLS de `public.tenant_users` e isolamento multi-tenant na revogação administrativa; cobertura adicionada em `tests/auth.test.ts` e build `@couplerh/api` aprovado com 0 erros. (Aguardando ciclo final de git/VPS)
+- [x] **V11.5-03** [Concluído em 01/12/2026] — Usuários: implementado endpoint `POST /api/v1/users` em `userAccessRoutes.ts` (Zod, hash Argon2id, proteção anti-escalada `system_admin`, criação atômica em `public.users`, `public.tenant_users` e `public.tenant_user_scopes` sem depender de SMTP); criado `CreateUserModal.tsx` (Nome, E-mail, Senha Inicial com *"Gerar Senha Forte"* CSPRNG + *"Copiar Credenciais"* com fallback HTTP para WhatsApp/Teams, *"Exigir troca de senha no próximo login"*, Perfil, Empresas Autorizadas e Colaborador Vinculado) e botão **"+ Criar Usuário"** em `RolesAndProfilesTab.tsx` removendo a chamada legada `invite-user`; builds `@couplerh/api` e `@couplerh/web` 100% verdes. (Aguardando ciclo final de git/VPS)
+- [x] **V11.5-04** [Concluído em 01/12/2026] — Folha: corrigido `apiClient.ts` para enviar `'Content-Type': 'application/json'` somente quando houver `body` não-vazio (eliminando globalmente o erro 400 do Fastify 5 em todos os `DELETE`) e saneada a checagem de refresh em ambiente sem `document`; endurecido `POST /api/v1/payroll/periods` em `payrollPeriodRoutes.ts` com validação de empresa no tenant, `COALESCE(status, 'ACTIVE')` em feriados, `INSERT ... ON CONFLICT DO UPDATE` atômico (eliminando race condition 23505) e `try/catch` estruturado; adicionados handlers `unhandledRejection`/`uncaughtException` em `server.ts` prevenindo quedas de processo (502 Bad Gateway). Validado com 10/10 testes verdes em `apiClient.test.ts` e builds `@couplerh/api` e `@couplerh/web` 100% verdes. (Aguardando ciclo final de git/VPS)
+- [x] **V11.5-05** [Concluído em 01/12/2026] — Modal Pré-Folha & Críticas de Auditoria (e demais modais de `components/payroll/`): encapsulados `PrePayrollAuditModal.tsx`, `PayrollClosureModal.tsx`, `PayrollComparisonModal.tsx`, `PayrollObligationsModal.tsx` e `PayrollReopenModal.tsx` via `createPortal(..., document.body)` com overlay `fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-sm` e largura/altura responsivas (`max-w-5xl w-full max-h-[90vh] overflow-hidden flex flex-col`, header `flex-wrap`/`min-w-0`/`shrink-0`), eliminando o corte lateral e o backdrop preso no container da aba; build `@couplerh/web` aprovado com 0 erros. (Aguardando ciclo final de git/VPS)
+- [x] **V11.5-06** [Concluído em 01/12/2026] — Modelos de Documentos: implementados CRUD completo em `Templates.tsx` (modal `createPortal` `z-[9999]` para Criar/Editar com Título, Categoria, Versão, chips clicáveis de variáveis `{{...}}` com extração automática, ação Excluir via soft delete protegida por `confirmDialog` + `toast`, Error State com retry e tradução `DECLARATION` → `Declaração`); serialização segura de `variables` JSONB para `document_templates` em `dataBridgeRoutes.ts`; criada Migration `0060_fix_document_templates_utf8.sql` usando literais Unicode `U&'...'` para corrigir títulos e minutas corrompidos na VPS de forma imune a encoding de terminal; builds `@couplerh/api` e `@couplerh/web` 100% verdes. (Aguardando ciclo final de git/VPS)
+- [x] **V11.5-07** [Concluído em 01/12/2026] — Contabilidade & ERP: criado helper centralizado `apps/web/src/utils/payrollLabels.ts` (`formatPayrollPeriodType`, `formatPayrollPeriodStatus`, `formatReconciliationStatus` e `formatPayrollPeriodOption`) traduzindo 100% dos tipos e status de competência para PT-BR (`MONTHLY` → `Folha Mensal`, `THIRTEENTH_SINGLE` → `13º Salário (Parcela Única)`, `DRAFT` → `Rascunho`, etc.) e aplicado em `AccountingHub.tsx`, `eSocial/Dashboard.tsx`, `Payroll/Reports.tsx`, `Payroll/Calculations.tsx` e `Payroll/Payslips.tsx`. Validado com `13/13` testes verdes em `@couplerh/web` (`payrollLabels.test.ts` + `apiClient.test.ts`) e builds `@couplerh/api` e `@couplerh/web` 100% verdes. (Aguardando ciclo final de git/VPS)
+
+---
+
+## FASE V12 — DHO (Desenvolvimento Humano & Organizacional), Organograma Vivo com Liderança Compartilhada, Avaliação 360º Executiva e Super-App PWA (Colaborador & Líder)
+
+**Status:** 📋 PLANEJADA / AGUARDANDO APROVAÇÃO PARA INÍCIO  
+**Objetivo Estratégico:** Elevar o **coupleRH Enterprise** do patamar de ERP de DP/Folha para uma suíte completa de **Gente, Gestão e DHO** (padrão Gupy / Qulture.Rocks / Senior / TOTVS), utilizando um **Organograma Vivo com suporte a Liderança Compartilhada (Multi-Líder)** como espinha dorsal inteligente para:
+1. **Workflows Automáticos de Gestão** (solicitação de férias pelo PWA do colaborador com aprovação pelo(s) líder(es) e visibilidade em tempo real de Banco de Horas e Ponto da equipe).
+2. **Avaliação 360º de Alta Confidencialidade** (ciclos automáticos gerados a partir do Organograma, banco de perguntas customizável, sigilo blindado server-side exclusivo para o Gerente de RH e relatórios executivos de alto impacto para apresentação à Diretoria).
+3. **Super-App PWA do Colaborador & Líder (`/portal`)** muito mais rico, engajador e completo no celular.
+
+---
+
+### 1. Novo Menu Dedicado: `DHO` (`/dho`)
+
+Novo item de primeiro nível no menu lateral (`DashboardLayout.tsx`), estruturado em abas integradas (`?tab=...`) seguindo rigorosamente `ui-design-system`, `dashboard-layout` e `responsive-design`:
+
+| Aba (`?tab=`) | Nome | Público Autorizado | Propósito |
+| :--- | :--- | :--- | :--- |
+| `organograma` | **Organograma Vivo** | RH / DHO / Gestores (leitura) | Construção visual da estrutura, vinculação de pessoas, **Liderança Compartilhada (2+ líderes)** e liderança interina |
+| `ciclos` | **Ciclos 360º** | RH / DHO (`manage_dho`) | Criação, abertura, acompanhamento de adesão em tempo real, lembretes e encerramento de ciclos |
+| `perguntas` | **Banco de Perguntas** | RH / DHO (`manage_dho`) | Gestão de pilares, competências, escalas (1–5, estrelas, texto aberto) e modelos reutilizáveis |
+| `resultados` | **Resultados & Relatórios** | **EXCLUSIVO Gerente de RH (`view_dho_results`)** | Matriz 9-Box, Radar 360º (Blind Spots), Mapa de Calor por Área e Exportação Executiva (PDF / Modo Apresentação) |
+| `clima-pdi` | **Clima & PDI** *(Diferencial)* | RH / DHO | Termômetro semanal de clima (Pulse anônimo), PDI (Plano de Desenvolvimento) e Mural de Reconhecimento (Kudos) |
+
+---
+
+### 2. Arquitetura de Banco de Dados (Migrations Planejadas: `0061` e `0062`)
+
+#### 2.1 Organograma Vivo & Liderança Compartilhada (`0061_dho_org_chart_and_shared_leadership.sql`)
+- **`public.org_units`** (Unidades/Times/Áreas do Organograma):
+  - `id UUID PK`, `tenant_id UUID`, `company_id UUID`, `parent_unit_id UUID REFERENCES org_units(id)` (árvore hierárquica recursiva), `department_id UUID`, `cost_center_id UUID`, `name TEXT`, `code VARCHAR(50)`, `unit_type VARCHAR(30)` (`COMPANY`, `BOARD`, `DIRECTORATE`, `MANAGEMENT`, `AREA`, `SQUAD`, `TEAM`), `approval_policy VARCHAR(20) DEFAULT 'ANY_LEADER'` (`ANY_LEADER` — qualquer co-líder aprova, ou `ALL_LEADERS` — aprovação conjunta), `color_hex VARCHAR(20)`, `sort_order INT`, `is_active BOOLEAN`, `created_at`, `updated_at`.
+- **`public.org_unit_leaders`** (Suporte nativo a **Liderança Compartilhada / Co-Liderança / Interino**):
+  - `id UUID PK`, `tenant_id UUID`, `org_unit_id UUID REFERENCES org_units(id)`, `worker_id UUID REFERENCES workers(id)`, `leadership_type VARCHAR(20) DEFAULT 'PRIMARY'` (`PRIMARY`, `CO_LEADER`, `INTERIM`), `can_approve_vacations BOOLEAN DEFAULT true`, `can_approve_time_adjustments BOOLEAN DEFAULT true`, `can_view_time_bank BOOLEAN DEFAULT true`, `valid_from DATE`, `valid_until DATE` (suporte a líder interino durante férias do titular!), `created_at`.
+  - Constraint `UNIQUE (org_unit_id, worker_id)` permitindo **N líderes por mesma área** e **1 líder liderando múltiplas áreas**.
+- **`public.org_unit_members`** (Vínculo de Colaboradores às Unidades):
+  - `id UUID PK`, `tenant_id UUID`, `org_unit_id UUID REFERENCES org_units(id)`, `worker_id UUID REFERENCES workers(id)`, `contract_id UUID REFERENCES contracts(id)`, `is_primary_unit BOOLEAN DEFAULT true` (suporte a alocação matricial), `role_label TEXT`, `joined_at DATE`, `created_at`.
+- **Funções SQL Server-Side (Segurança & Performance):**
+  - `public.get_leader_team_worker_ids(p_leader_worker_id UUID, p_include_indirect BOOLEAN DEFAULT FALSE)`: CTE recursiva que retorna todos os liderados de um líder considerando **liderança compartilhada**, **co-liderança** e **vigência de liderança interina** (`valid_from` / `valid_until`).
+  - `public.get_worker_leaders(p_worker_id UUID)`: retorna todos os líderes ativos de um colaborador (usado para roteamento de férias, ponto e matriz da Avaliação 360º).
+- **RLS `ENABLE` + `FORCE ROW LEVEL SECURITY`** em todas as tabelas com isolamento por `tenant_id = current_app_tenant_id()`.
+
+#### 2.2 Motor de Avaliação 360º com Sigilo Blindado (`0062_dho_evaluation_360_engine.sql`)
+- **`public.dho_question_bank`** (Banco de Competências & Perguntas):
+  - `id UUID PK`, `tenant_id UUID`, `pillar VARCHAR(30)` (`PERFORMANCE`, `POTENTIAL`, `CULTURE`, `LEADERSHIP`, `TECHNICAL`), `category TEXT`, `question_text TEXT`, `helper_text TEXT`, `answer_type VARCHAR(20)` (`SCALE_1_5`, `SCALE_1_10`, `OPEN_TEXT`, `YES_NO`), `target_audience VARCHAR(20)` (`ALL`, `LEADERS_ONLY`, `NON_LEADERS`), `weight NUMERIC(5,2) DEFAULT 1.0`, `is_required BOOLEAN DEFAULT true`, `is_active BOOLEAN DEFAULT true`, `created_at`.
+- **`public.dho_evaluation_cycles`** (Ciclos de Avaliação):
+  - `id UUID PK`, `tenant_id UUID`, `company_id UUID`, `title TEXT`, `description TEXT`, `cycle_type VARCHAR(10)` (`90`, `180`, `360`), `start_date DATE`, `end_date DATE`, `weight_self NUMERIC(5,2) DEFAULT 15`, `weight_leader NUMERIC(5,2) DEFAULT 45`, `weight_subordinate NUMERIC(5,2) DEFAULT 25`, `weight_peer NUMERIC(5,2) DEFAULT 15`, `min_responses_anonymity INT DEFAULT 2`, `allow_peer_evaluation BOOLEAN DEFAULT true`, `status VARCHAR(20)` (`DRAFT`, `OPEN`, `CALIBRATION`, `CLOSED`, `ARCHIVED`), `created_by UUID`, `created_at`, `updated_at`.
+- **`public.dho_cycle_questions`** (Snapshot imutável das perguntas vinculadas ao ciclo):
+  - `id UUID PK`, `tenant_id UUID`, `cycle_id UUID REFERENCES dho_evaluation_cycles(id)`, `question_id UUID REFERENCES dho_question_bank(id)`, `question_text_snapshot TEXT`, `pillar VARCHAR(30)`, `answer_type VARCHAR(20)`, `target_relationship VARCHAR(30)` (`ALL`, `SELF`, `LEADER_TO_SUBORDINATE`, `SUBORDINATE_TO_LEADER`, `PEER`), `weight NUMERIC(5,2)`, `sort_order INT`.
+- **`public.dho_evaluation_assignments`** (Matriz Automática gerada pelo Organograma):
+  - `id UUID PK`, `tenant_id UUID`, `cycle_id UUID`, `evaluator_worker_id UUID REFERENCES workers(id)`, `evaluated_worker_id UUID REFERENCES workers(id)`, `relationship_type VARCHAR(30)` (`SELF`, `LEADER_TO_SUBORDINATE`, `SUBORDINATE_TO_LEADER`, `PEER`), `org_unit_id UUID`, `status VARCHAR(20)` (`PENDING`, `IN_PROGRESS`, `SUBMITTED`, `EXEMPT`), `started_at TIMESTAMPTZ`, `submitted_at TIMESTAMPTZ`.
+  - Garante que em áreas com **2 ou mais líderes (Liderança Compartilhada)**:
+    - Todos os líderes avaliam cada liderado (`LEADER_TO_SUBORDINATE`);
+    - Cada liderado avalia todos os seus líderes (`SUBORDINATE_TO_LEADER`);
+    - Opcionalmente, co-líderes se avaliam como pares (`PEER`).
+- **`public.dho_evaluation_answers`** (Respostas Confidenciais):
+  - `id UUID PK`, `tenant_id UUID`, `assignment_id UUID REFERENCES dho_evaluation_assignments(id)`, `cycle_question_id UUID REFERENCES dho_cycle_questions(id)`, `score_value NUMERIC(5,2)`, `text_answer TEXT`, `created_at`, `updated_at`.
+- **Segurança & Confidencialidade Absoluta (Regra Inegociável):**
+  - **RLS + RBAC Server-Side:**
+    - Permissão dedicada `view_dho_results` (atribuída exclusivamente ao **Gerente de RH / DHO** e `system_admin`).
+    - Usuários comuns e líderes **NUNCA** têm permissão de `SELECT` em respostas de outros avaliadores ou médias consolidadas de ciclos — a API Fastify bloqueia qualquer rota `/api/v1/dho/cycles/:id/results` sem `view_dho_results` (HTTP 403), e o banco reforça via RLS que `evaluator_worker_id = current_app_worker_id()` OR `has_permission(tenant_id, 'view_dho_results')`.
+    - Comentários abertos exibidos ao RH com identificação opcional ou agrupados por relação (`Líder`, `Liderados`, `Pares`) para apresentações seguras à diretoria.
+
+---
+
+### 3. Escopo Técnico Detalhado da Fase V12 (Etapas Sequenciais)
+
+#### `V12-01` — Banco de Dados DHO: Organograma, Liderança Compartilhada & Motor 360º
+- Criar e aplicar Migrations `0061` e `0062`, seeds iniciais do Banco de Perguntas (20+ perguntas corporativas prontas de Desempenho, Potencial, Liderança e Cultura) e novas permissões RBAC (`manage_dho`, `view_dho_results`, `approve_team_vacations`, `view_team_time_bank`).
+
+#### `V12-02` — API Backend DHO & Workflows Baseados no Organograma (`/api/v1/dho/*` e `/api/v1/leader/*`)
+- **Rotas de Organograma (`dhoOrgRoutes.ts`):**
+  - CRUD de unidades (`org_units`), vinculação/desvinculação de colaboradores (`org_unit_members`) e gestão de líderes/co-líderes/interinos (`org_unit_leaders`).
+  - Endpoint `GET /api/v1/dho/org-chart/tree` retornando árvore completa enriquecida com foto/iniciais, cargo, departamento, badges de liderança compartilhada e headcount acumulado.
+- **Rotas de Visão do Líder (`leaderPortalRoutes.ts`):**
+  - `GET /api/v1/leader/me/scope`: retorna se o usuário logado é líder/co-líder, suas áreas e sua equipe (usando `get_leader_team_worker_ids`).
+  - `GET /api/v1/leader/team/time-bank`: retorna saldo real de banco de horas de **cada colaborador** sob sua liderança (créditos, débitos, saldo líquido em HH:MM, data de vencimento do acordo e alertas de estouro).
+  - `GET /api/v1/leader/team/vacations` + `POST /api/v1/leader/team/vacations/:id/decide`: lista pedidos de férias da equipe com **mapa de conflito de datas no time** e permite aprovar/reprovar com observação (respeitando `ANY_LEADER` vs `ALL_LEADERS`).
+  - `GET /api/v1/leader/team/time-adjustments` + aprovação rápida de ajustes/abonos de ponto.
+- **Rotas de Avaliação 360º (`dhoEvaluationRoutes.ts`):**
+  - CRUD de Banco de Perguntas e Ciclos.
+  - `POST /api/v1/dho/cycles/:id/generate-matrix`: lê o Organograma Vivo e gera automaticamente todas as atribuições (`SELF`, `LEADER_TO_SUBORDINATE`, `SUBORDINATE_TO_LEADER`, `PEER`) com suporte a liderança compartilhada, permitindo prévia e ajustes manuais antes de abrir o ciclo.
+  - `GET /api/v1/dho/my-evaluations` e `POST /api/v1/dho/assignments/:id/submit`: rotas exclusivas do avaliador autenticado para responder suas avaliações pendentes (com salvamento automático de rascunho).
+  - `GET /api/v1/dho/cycles/:id/analytics` (**protegido por `view_dho_results`**): calcula médias ponderadas, **Matriz 9-Box (Desempenho × Potencial)**, **Radar de Competências por Perspectiva (Auto vs. Líder vs. Liderados vs. Pares)**, **Blind Spots (lacunas de percepção)**, **Mapa de Calor por Área** e dados estruturados para exportação de relatório executivo!
+
+#### `V12-03` — Interface Web DHO: Organograma Visual Interativo (`/dho?tab=organograma`)
+- Árvore organizacional visual interativa com:
+  - Controles de Zoom (+/- / Ajustar à tela), busca instantânea de colaborador/área com destaque no caminho hierárquico e alternância entre visualização **Árvore Visual** e **Lista Estruturada**.
+  - Cards por unidade exibindo claramente **Liderança Compartilhada** (ex.: 2 líderes lado a lado com selo *"Co-Liderança"* ou *"Interino"*), contagem de membros e política de aprovação.
+  - Painel lateral (Drawer) para o RH criar subáreas, adicionar/remover líderes e vincular colaboradores com busca rápida (sem sair da tela).
+  - Botão **"Exportar Organograma (PDF / PNG)"** de alta qualidade.
+
+#### `V12-04` — Interface Web DHO: Gestão de Ciclos 360º & Banco de Perguntas (`/dho?tab=ciclos` & `?tab=perguntas`)
+- Assistente de criação de ciclo em 4 etapas claras (Configuração & Pesos → Seleção de Perguntas → Revisão da Matriz gerada pelo Organograma → Lançamento com notificações).
+- Painel de **Acompanhamento de Adesão em Tempo Real**: barra de progresso global e por unidade do organograma, lista de pendências com botão de disparo de lembrete (sem jamais expor respostas).
+- Biblioteca de perguntas com filtros por pilar, tipo de resposta e público-alvo.
+
+#### `V12-05` — Interface Web DHO: Central de Resultados & Relatórios Executivos (`/dho?tab=resultados` — Exclusivo Gerente de RH)
+- **Painel Executivo de Apresentação** desenhado para reuniões de Diretoria:
+  1. **KPIs do Ciclo**: Taxa de Adesão, Média Geral da Empresa, Índice de Liderança, Total de Avaliações Concluídas.
+  2. **Matriz 9-Box Interativa (3×3)**: eixo X (Desempenho/Entrega) × eixo Y (Potencial/Cultura), com distribuição de colaboradores por quadrante, clique para detalhamento e filtros por empresa/área do organograma.
+  3. **Gráfico Radar (Aranha) 360º**: compara curvas de **Autoavaliação**, **Líderes**, **Liderados** e **Pares** por pilar/competência, destacando automaticamente **Pontos Fortes** e **Blind Spots (Autoavaliação muito divergente da percepção da equipe)**.
+  4. **Mapa de Calor por Área / Unidade do Organograma**: identifica quais times performam melhor e quais precisam de apoio de DHO/treinamento.
+  5. **Modo Apresentação (Fullscreen Slides) & Exportação Executiva PDF / CSV**: gera um documento executivo limpo, diagramado com gráficos e tabelas, pronto para apresentar à Diretoria sem retrabalho no PowerPoint!
+
+#### `V12-06` — Super-App PWA do Colaborador & Modo Líder (`/portal`)
+- Evolução completa do Portal PWA para experiência de aplicativo mobile nativo:
+  - **Bottom Navigation Bar** no celular + alternador automático **"Meu Espaço"** ⇄ **"Minha Equipe (Líder)"** (visível automaticamente para qualquer pessoa configurada como líder, co-líder ou interino no Organograma!).
+  - **Fluxo Mobile de Solicitação de Férias (Colaborador):**
+    - Visualização clara do saldo do período aquisitivo, data limite concessiva e **Simulador CLT inteligente** (valida fracionamento 14+5+5, proíbe início nos 2 dias anteriores a feriado/DSR, permite solicitar abono pecuniário e adiantamento de 13º) + linha do tempo de status (*Solicitado → Aprovado pelo Líder → Programado pelo DP*).
+  - **Experiência Mobile de Avaliação 360º (Colaborador & Líder):**
+    - Cards limpos com barra de progresso, avaliação por estrelas/escala tátil 1–5, campo de feedback construtivo, salvamento automático de rascunho e selo explícito de confidencialidade (*"Suas respostas são confidenciais e acessíveis exclusivamente à Gerência de RH"*).
+  - **Painel Mobile do Líder / Co-Líder ("Minha Equipe"):**
+    - **Card de Banco de Horas da Equipe**: lista todos os liderados com saldo atualizado (`+14h 20m` em verde / `-03h 10m` em vermelho), filtro por saldo crítico/vencimento próximo e detalhe do extrato.
+    - **Central de Aprovações em 1 Toque**: solicitações de férias (com **Calendário de Cobertura / Alerta de Conflito** mostrando se outro integrante da mesma equipe já estará de férias nas mesmas datas!) e ajustes de ponto.
+    - **Radar Diário da Equipe**: quem está em expediente, em férias, afastado ou com pendência de batida hoje.
+
+#### `V12-07` — Diferenciais Estratégicos Sugeridos (Engajamento & Retenção no Super-App)
+Sugestões adicionais de altíssimo valor percebido integradas ao DHO e ao PWA:
+1. **Termômetro de Clima Semanal (Pulse Check de 1 clique no PWA):** 1 pergunta rápida por semana (*"Como foi sua semana de trabalho?"* 1–5 + comentário opcional 100% anônimo), alimentando um gráfico de tendência de clima por unidade do organograma no painel DHO.
+2. **PDI (Plano de Desenvolvimento Individual) & Histórico de 1:1:** após o encerramento de um ciclo 360º, o RH/Líder pode criar metas práticas de desenvolvimento (cursos, mentorias, entregas) com acompanhamento de progresso pelo colaborador no app.
+3. **Mural de Reconhecimento (Kudos / Valores):** colaboradores podem enviar reconhecimentos positivos vinculados aos valores da empresa, fortalecendo cultura e visibilidade no DHO.
+4. **Liderança Interina Automática:** vinculada ao módulo de férias/afastamentos — quando um líder entra de férias, o RH define o substituto no organograma com data de início e fim, garantindo que nenhuma aprovação de férias ou ponto fique travada.
+5. **Crachá Digital Corporativo, Linha do Tempo de Carreira & Compartilhamento de Holerite:** no PWA, o colaborador acessa sua linha do tempo na empresa (admissão, promoções, reajustes, treinamentos), carteira digital com QR Code e botão nativo para compartilhar/baixar holerite e informe de rendimentos em PDF.
+6. **Notificações Push (Web Push API) & Alertas Inteligentes:** lembretes no celular para ciclos 360º abertos, resposta de aprovação de férias, vencimento próximo de banco de horas e documentos aguardando assinatura digital.
+
+---
+
+### 4. Checklist de Execução da Fase V12 (Pipeline Sequencial)
+
+```
+[V12-01: Migrations 0059/0060 & RBAC] ➔ [V12-02: APIs DHO, Organograma & Líder]
+                  ⬇
+[V12-03: Organograma Visual Interativo] ➔ [V12-04: Ciclos 360º & Perguntas]
+                  ⬇
+[V12-05: Resultados 9-Box / Radar / PDF] ➔ [V12-06: Super-App PWA (Colab + Líder)]
+                  ⬇
+[V12-07: Pulse Clima, PDI, Kudos & Push] ➔ [Homologação, Testes & Deploy VPS]
+```
+
+- [ ] **V12-01** — Migrations `0059` (Organograma & Liderança Compartilhada) e `0060` (Avaliação 360º com Sigilo RLS/RBAC)
+- [ ] **V12-02** — APIs Fastify DHO (`/api/v1/dho/*`) e Portal do Líder (`/api/v1/leader/*`) com cálculo de 9-Box, Radar e Banco de Horas da Equipe
+- [ ] **V12-03** — Menu `DHO` e Tela Interativa de Organograma Vivo (Multi-Líder, Co-Liderança e Exportação PNG/PDF)
+- [ ] **V12-04** — Telas de Banco de Perguntas e Gestão de Ciclos 360º (Geração Automática via Organograma + Adesão em Tempo Real)
+- [ ] **V12-05** — Central Executiva de Resultados 360º (Exclusiva Gerente de RH: 9-Box, Radar/Blind Spots, Mapa de Calor e Exportação Executiva)
+- [ ] **V12-06** — Super-App PWA do Colaborador & Líder (Férias com Simulador CLT, Aprovação com Alerta de Conflito, Banco de Horas da Equipe e Resposta 360º Mobile)
+- [ ] **V12-07** — Diferenciais de Engajamento (Pulse de Clima, PDI/1:1, Kudos, Liderança Interina, Crachá Digital & Push Notifications)

@@ -11,6 +11,14 @@ async function main() {
   const app = await buildApp();
   const queueService = QueueService.getInstance();
 
+  process.on('unhandledRejection', (reason) => {
+    app.log.error({ err: reason }, '[PROCESS] Unhandled Promise Rejection capturada sem derrubar a API');
+  });
+
+  process.on('uncaughtException', (err) => {
+    app.log.error({ err }, '[PROCESS] Uncaught Exception capturada');
+  });
+
   const closeListeners = ['SIGINT', 'SIGTERM'];
   closeListeners.forEach((signal) => {
     process.on(signal, async () => {

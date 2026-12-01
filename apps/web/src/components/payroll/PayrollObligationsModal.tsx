@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   FileText,
   DollarSign,
@@ -159,9 +160,9 @@ export const PayrollObligationsModal: React.FC<PayrollObligationsModalProps> = (
     toast.success('Download do arquivo de remessa CNAB 240 iniciado!');
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95">
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
         
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/80 shrink-0">
@@ -671,6 +672,7 @@ export const PayrollObligationsModal: React.FC<PayrollObligationsModalProps> = (
         </div>
 
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

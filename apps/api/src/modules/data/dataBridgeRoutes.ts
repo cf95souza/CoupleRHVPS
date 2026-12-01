@@ -79,6 +79,7 @@ const ALLOWED_TABLES = new Set([
   'role_permissions',
   'audit_logs',
   'audit_logs_view',
+  'system_operational_alerts',
 ]);
 
 const ALLOWED_RPC = new Set([
@@ -736,6 +737,9 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
         dataToInsert.requires_signature = dataToInsert.requires_employee_signature;
       }
     }
+    if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
+      dataToInsert.variables = JSON.stringify(dataToInsert.variables);
+    }
     const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
     const placeholders = cols.map((_, i) => `$${i + 1}`);
     const vals = cols.map((c) => dataToInsert[c]);
@@ -781,6 +785,9 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     let conflictCol = explicitConflict || (dataToInsert.id ? 'id' : (resolvedTable === 'terminations' ? 'contract_id' : 'id'));
     conflictCol = conflictCol.replace(/[^a-zA-Z0-9_]/g, '');
 
+    if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
+      dataToInsert.variables = JSON.stringify(dataToInsert.variables);
+    }
     const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
     const placeholders = cols.map((_, i) => `$${i + 1}`);
     const vals = cols.map((c) => dataToInsert[c]);
@@ -875,6 +882,10 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       if (updateData.requires_employee_signature !== undefined && updateData.requires_signature === undefined) {
         updateData.requires_signature = updateData.requires_employee_signature;
       }
+    }
+
+    if (resolvedTable === 'document_templates' && Array.isArray(updateData.variables)) {
+      updateData.variables = JSON.stringify(updateData.variables);
     }
 
     const setClauses: string[] = [];

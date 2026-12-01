@@ -13,6 +13,7 @@ import {
   Receipt
 } from "lucide-react";
 import { supabase } from "../../lib/apiClient";
+import { formatPayrollPeriodOption, formatPayrollPeriodType } from "../../utils/payrollLabels";
 import { formatDate } from "../../lib/dateUtils";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -193,7 +194,7 @@ export default function PayrollReports() {
   const getPeriodLabel = () => {
     const period = periods.find(p => p.id === selectedPeriod);
     if (!period) return "";
-    return `${String(period.month).padStart(2, '0')}/${period.year} - ${period.type === 'MONTHLY' ? 'Folha Mensal' : period.type}`;
+    return `${String(period.month).padStart(2, '0')}/${period.year} - ${formatPayrollPeriodType(period.type)}`;
   };
 
   const exportExtratoMensalPDF = () => {
@@ -594,7 +595,7 @@ export default function PayrollReports() {
               <option value="" disabled>Selecione um período</option>
               {periods.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {String(p.month).padStart(2, '0')}/{p.year} - {p.type}
+                  {formatPayrollPeriodOption(p, false)}
                 </option>
               ))}
             </select>

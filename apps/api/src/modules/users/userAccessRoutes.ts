@@ -1,6 +1,27 @@
 import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { authenticate, requireAdminRole, requirePermission } from '../auth/authMiddleware.js';
+import { hashPassword } from '../../shared/security/passwordHasher.js';
+
+const createUserSchema = z.object({
+  full_name: z.string().trim().min(2, 'O nome completo deve ter ao menos 2 caracteres.').max(180),
+  email: z
+    .string()
+    .trim()
+    .email('Informe um endereço de e-mail válido.')
+    .max(254)
+    .transform((v) => v.toLowerCase()),
+  password: z
+    .string()
+    .min(8, 'A senha inicial deve ter no mínimo 8 caracteres.')
+    .max(128, 'A senha inicial deve ter no máximo 128 caracteres.'),
+  must_change_password: z.boolean().optional().default(true),
+  role_id: z.string().uuid('Perfil de acesso inválido.').nullable().optional(),
+  role: z.string().min(1).max(60).optional(),
+  worker_id: z.string().uuid('Colaborador inválido.').nullable().optional(),
+  company_ids: z.array(z.string().uuid('ID de empresa inválido.')).optional().default([]),
+  scope_mode: z.enum(['ALL', 'RESTRICTED', 'OWN_TEAM', 'SELF_ONLY']).optional(),
+});
 
 const updateAccessSchema = z.object({
   role: z.string().min(1, 'O papel é obrigatório.'),
@@ -33,6 +54,232 @@ const updateScopesSchema = z.object({
 });
 
 export const userAccessRoutes: FastifyPluginAsync = async (app) => {
+  /**
+   * POST /api/v1/users
+   * Criação direta de usuário com E-mail e Senha (Argon2id) sem dependência de SMTP (V11.5-03)
+   * Cria atomicamente public.users, public.tenant_users e public.tenant_user_scopes (empresas autorizadas)
+   */
+  app.post(
+    '/',
+    { preHandler: [authenticate, requirePermission('manage_users')] },
+    async (request, reply) => {
+      const tenantId = request.user?.tenant_id;
+      const actorRole = request.user?.role || '';
+
+      if (!tenantId) {
+        return reply.status(400).send({
+          success: false,
+          error: 'Contexto de organização (tenant) obrigatório.',
+        });
+      }
+
+      if (!request.withContext) {
+        return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+      }
+
+      const parseResult = createUserSchema.safeParse(request.body);
+      if (!parseResult.success) {
+        const firstIssue = parseResult.error.issues[0]?.message || 'Dados inválidos para criação do usuário.';
+        return reply.status(400).send({
+          success: false,
+          error: firstIssue,
+          details: parseResult.error.format(),
+        });
+      }
+
+      const {
+        full_name,
+        email,
+        password,
+        must_change_password,
+        role_id,
+        role: rawRole,
+        worker_id,
+        company_ids,
+        scope_mode,
+      } = parseResult.data;
+
+      // Gera hash Argon2id antes da transação de banco para não prender conexão do pool
+      const passwordHash = await hashPassword(password);
+
+      try {
+        const created = await request.withContext(async (client) => {
+          // 1. Verificar duplicidade de e-mail
+          const existingUserRes = await client.query(
+            `SELECT id, deleted_at FROM public.users WHERE email = $1::citext LIMIT 1;`,
+            [email]
+          );
+
+          if (existingUserRes.rows.length > 0) {
+            const err: any = new Error('Já existe um usuário cadastrado com este e-mail.');
+            err.statusCode = 409;
+            err.code = 'EMAIL_ALREADY_EXISTS';
+            throw err;
+          }
+
+          // 2. Resolver role de forma confiável no servidor a partir de role_id (ou fallback controlado)
+          let effectiveRoleId: string | null = role_id || null;
+          let effectiveRoleSlug = (rawRole || 'employee').trim().toLowerCase();
+
+          if (effectiveRoleId) {
+            const roleRes = await client.query(
+              `SELECT id, slug, name
+               FROM public.roles
+               WHERE id = $1::uuid
+                 AND (tenant_id = $2::uuid OR is_system = TRUE)
+               LIMIT 1;`,
+              [effectiveRoleId, tenantId]
+            );
+
+            if (roleRes.rows.length === 0) {
+              const err: any = new Error('Perfil de acesso (role) não encontrado nesta organização.');
+              err.statusCode = 400;
+              throw err;
+            }
+
+            effectiveRoleSlug = (roleRes.rows[0].slug || effectiveRoleSlug).toLowerCase();
+          }
+
+          // 3. Blindagem Anti-Escalada de Privilégios (P0)
+          if (effectiveRoleSlug === 'system_admin' && actorRole !== 'system_admin') {
+            const err: any = new Error(
+              'Escalada de privilégio bloqueada: apenas Administradores Globais podem criar usuários system_admin.'
+            );
+            err.statusCode = 403;
+            err.code = 'FORBIDDEN_PRIVILEGE_ESCALATION';
+            throw err;
+          }
+
+          // 4. Validar colaborador vinculado (se informado) pertence ao tenant
+          if (worker_id) {
+            const workerRes = await client.query(
+              `SELECT id FROM public.workers WHERE id = $1::uuid AND tenant_id = $2::uuid LIMIT 1;`,
+              [worker_id, tenantId]
+            );
+            if (workerRes.rows.length === 0) {
+              const err: any = new Error('Colaborador informado não pertence a esta organização.');
+              err.statusCode = 400;
+              throw err;
+            }
+          }
+
+          // 5. Validar empresas autorizadas (se informadas) pertencem ao tenant
+          const uniqueCompanyIds = Array.from(new Set(company_ids));
+          if (uniqueCompanyIds.length > 0) {
+            const companiesRes = await client.query(
+              `SELECT id FROM public.companies WHERE tenant_id = $1::uuid AND id = ANY($2::uuid[]);`,
+              [tenantId, uniqueCompanyIds]
+            );
+            if (companiesRes.rows.length !== uniqueCompanyIds.length) {
+              const err: any = new Error('Uma ou mais empresas selecionadas não pertencem a esta organização.');
+              err.statusCode = 400;
+              throw err;
+            }
+          }
+
+          // 6. Definir modo de escopo efetivo
+          const effectiveScopeMode: 'ALL' | 'RESTRICTED' | 'OWN_TEAM' | 'SELF_ONLY' =
+            scope_mode || (uniqueCompanyIds.length > 0 ? 'RESTRICTED' : 'ALL');
+
+          // 7. Criar registro em public.users (com Argon2id e email_verified_at preenchido)
+          const userInsertRes = await client.query(
+            `INSERT INTO public.users (
+               email,
+               password_hash,
+               full_name,
+               must_change_password,
+               is_active,
+               email_verified_at
+             )
+             VALUES ($1::citext, $2, $3, $4, TRUE, NOW())
+             RETURNING id, email::text AS email, full_name, must_change_password, is_active, created_at;`,
+            [email, passwordHash, full_name, must_change_password]
+          );
+
+          const newUser = userInsertRes.rows[0];
+
+          // 8. Vincular usuário ao tenant em public.tenant_users
+          const tuInsertRes = await client.query(
+            `INSERT INTO public.tenant_users (
+               tenant_id,
+               user_id,
+               role,
+               role_id,
+               worker_id,
+               scope_mode,
+               is_active
+             )
+             VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6, TRUE)
+             RETURNING id, role, role_id, worker_id, scope_mode, is_active, created_at;`,
+            [tenantId, newUser.id, effectiveRoleSlug, effectiveRoleId, worker_id || null, effectiveScopeMode]
+          );
+
+          const newTenantUser = tuInsertRes.rows[0];
+
+          // 9. Gravar empresas autorizadas em public.tenant_user_scopes quando escopo for RESTRICTED
+          if (effectiveScopeMode === 'RESTRICTED' && uniqueCompanyIds.length > 0) {
+            for (const compId of uniqueCompanyIds) {
+              await client.query(
+                `INSERT INTO public.tenant_user_scopes (
+                   tenant_id,
+                   tenant_user_id,
+                   scope_type,
+                   scope_target_id,
+                   can_view_salary,
+                   can_view_medical
+                 )
+                 VALUES ($1::uuid, $2::uuid, 'COMPANY', $3::uuid, FALSE, FALSE)
+                 ON CONFLICT (tenant_user_id, scope_type, scope_target_id) DO NOTHING;`,
+                [tenantId, newTenantUser.id, compId]
+              );
+            }
+          }
+
+          return {
+            id: newUser.id,
+            tenant_user_id: newTenantUser.id,
+            email: newUser.email,
+            full_name: newUser.full_name,
+            role: newTenantUser.role,
+            role_id: newTenantUser.role_id,
+            worker_id: newTenantUser.worker_id,
+            scope_mode: newTenantUser.scope_mode,
+            company_ids: effectiveScopeMode === 'RESTRICTED' ? uniqueCompanyIds : [],
+            must_change_password: newUser.must_change_password,
+            is_active: newTenantUser.is_active,
+            created_at: newUser.created_at,
+          };
+        });
+
+        return reply.status(201).send({
+          success: true,
+          message: 'Usuário criado com sucesso.',
+          data: created,
+        });
+      } catch (err: any) {
+        if (err?.statusCode) {
+          return reply.status(err.statusCode).send({
+            success: false,
+            code: err.code || 'CREATE_USER_ERROR',
+            error: err.message,
+          });
+        }
+        if (err?.code === '23505') {
+          return reply.status(409).send({
+            success: false,
+            code: 'EMAIL_ALREADY_EXISTS',
+            error: 'Já existe um usuário cadastrado com este e-mail.',
+          });
+        }
+        request.log.error(err, '[USER_ACCESS] Erro ao criar usuário diretamente');
+        return reply.status(500).send({
+          success: false,
+          error: 'Não foi possível criar o usuário. Tente novamente.',
+        });
+      }
+    }
+  );
+
   // Alteração de Papel e Ativação de Usuário no Tenant (Blindagem Anti-Escalada P0)
   app.patch(
     '/tenant-access/:id',

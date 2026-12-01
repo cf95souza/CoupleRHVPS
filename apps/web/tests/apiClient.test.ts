@@ -58,7 +58,7 @@ describe('Cliente HTTP Tipado Oficial do Frontend (SEC-06)', () => {
       expect(interceptedInit?.credentials).toBe('include');
       const headers = new Headers(interceptedInit?.headers);
       expect(headers.get('Authorization')).toBe('Bearer token_ativo_456');
-      expect(headers.get('Content-Type')).toBe('application/json');
+      expect(headers.get('Content-Type')).toBeNull();
     });
 
     it('não deve injetar Authorization quando skipAuth for verdadeiro', async () => {
@@ -302,6 +302,32 @@ describe('Cliente HTTP Tipado Oficial do Frontend (SEC-06)', () => {
 
       expect(getAccessToken()).toBeNull();
       expect(getCurrentUser()).toBeNull();
+    });
+  });
+
+  describe('5. Cabeçalho Content-Type em Requisições sem Body (V11.5-04)', () => {
+    it('não deve enviar Content-Type application/json em DELETE sem body e deve enviar em POST com JSON', async () => {
+      setAccessToken('token_delete_ok');
+      const capturedHeaders: Record<string, string | null>[] = [];
+
+      global.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        const h = new Headers(init?.headers);
+        capturedHeaders.push({
+          method: init?.method || 'GET',
+          contentType: h.get('Content-Type'),
+        });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, data: [] }),
+        } as Response;
+      });
+
+      await apiClient.delete('/api/v1/data/payroll_periods?id=123');
+      await apiClient.post('/api/v1/payroll/periods', { month: 12, year: 2026 });
+
+      expect(capturedHeaders[0]).toEqual({ method: 'DELETE', contentType: null });
+      expect(capturedHeaders[1]).toEqual({ method: 'POST', contentType: 'application/json' });
     });
   });
 });

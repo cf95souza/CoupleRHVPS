@@ -546,34 +546,58 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
    * GET /api/v1/auth/sessions
    * Lista todas as sessões ativas do usuário (ou de todo o tenant para admins com ?all=true)
    */
-  app.get('/sessions', { preHandler: [authenticate] }, async (request) => {
+  app.get('/sessions', { preHandler: [authenticate] }, async (request, reply) => {
     const query = (request.query || {}) as { all?: string };
     const isAdmin = request.user?.role === 'system_admin' || request.user?.role === 'tenant_admin';
     let sessions: any[] = [];
 
-    if (query.all === 'true' && isAdmin && request.user?.tenant_id) {
-      sessions = await authService.getTokenService().getTenantActiveSessions(request.user.tenant_id);
-    } else {
-      sessions = await authService.getTokenService().getActiveSessions(request.user!.sub);
-    }
+    try {
+      if (query.all === 'true' && isAdmin && request.user?.tenant_id) {
+        const tenantId = request.user.tenant_id;
+        if (request.withContext) {
+          sessions = await request.withContext((client) =>
+            authService.getTokenService().getTenantActiveSessions(tenantId, client)
+          );
+        } else {
+          sessions = await authService.getTokenService().getTenantActiveSessions(tenantId);
+        }
+      } else {
+        sessions = await authService.getTokenService().getActiveSessions(request.user!.sub);
+      }
 
-    return {
-      success: true,
-      currentSessionId: request.user!.session_id,
-      sessions,
-    };
+      return {
+        success: true,
+        currentSessionId: request.user!.session_id,
+        sessions,
+      };
+    } catch (err: any) {
+      request.log.error(err, '[AUTH] Erro ao listar sessões ativas');
+      return reply.status(500).send({
+        success: false,
+        error: 'Não foi possível listar as sessões ativas.',
+      });
+    }
   });
 
   /**
    * DELETE /api/v1/auth/sessions/:id
-   * Encerra remotamente uma sessão específica do usuário ou revogação administrativa
+   * Encerra remotamente uma sessão específica do usuário ou revogação administrativa no escopo do tenant
    */
   app.delete('/sessions/:id', { preHandler: [authenticate] }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const isAdmin = request.user?.role === 'system_admin' || request.user?.role === 'tenant_admin';
     let success = false;
 
-    if (isAdmin) {
+    if (isAdmin && request.user?.tenant_id) {
+      const tenantId = request.user.tenant_id;
+      if (request.withContext) {
+        success = await request.withContext((client) =>
+          authService.getTokenService().adminRevokeSession(id, tenantId, client)
+        );
+      } else {
+        success = await authService.getTokenService().adminRevokeSession(id, tenantId);
+      }
+    } else if (isAdmin) {
       success = await authService.getTokenService().adminRevokeSession(id);
     } else {
       success = await authService.getTokenService().revokeSession(id, request.user!.sub);

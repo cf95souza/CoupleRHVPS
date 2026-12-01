@@ -26,6 +26,7 @@ import { toast } from 'sonner';
 import { confirmDialog } from '../../components/ConfirmDialogProvider';
 import { promptDialog } from '../../components/PromptDialogProvider';
 import { PrePayrollAuditModal } from "../../components/payroll/PrePayrollAuditModal";
+import { formatPayrollPeriodType } from "../../utils/payrollLabels";
 import { PayrollComparisonModal } from "../../components/payroll/PayrollComparisonModal";
 import { PayrollClosureModal } from "../../components/payroll/PayrollClosureModal";
 import { PayrollReopenModal } from "../../components/payroll/PayrollReopenModal";
@@ -1518,7 +1519,7 @@ export default function () {
                   <option value="">Selecione a folha que foi paga com erro ou atraso...</option>
                   {periods.filter(p => p.status === 'CLOSED').map(p => (
                     <option key={p.id} value={p.id}>
-                      {getMonthName(p.month)} / {p.year} - {p.type === 'MONTHLY' ? 'Mensal' : p.type}
+                      {getMonthName(p.month)} / {p.year} - {formatPayrollPeriodType(p.type)}
                     </option>
                   ))}
                 </select>

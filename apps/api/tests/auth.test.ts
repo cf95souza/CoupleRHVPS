@@ -362,7 +362,7 @@ describe('Motor de Autenticação Nativo Open-Source (SEC-01)', () => {
       });
       const { accessToken } = JSON.parse(loginRes.body);
 
-      // Lista sessões
+      // Lista sessões do próprio usuário
       const sessionsRes = await app.inject({
         method: 'GET',
         url: '/api/v1/auth/sessions',
@@ -372,6 +372,21 @@ describe('Motor de Autenticação Nativo Open-Source (SEC-01)', () => {
       expect(sessionsRes.statusCode).toBe(200);
       const sessionsBody = JSON.parse(sessionsRes.body);
       expect(sessionsBody.sessions.length).toBeGreaterThanOrEqual(1);
+
+      // Lista sessões de todo o tenant (?all=true) para visão administrativa (V11.5-02)
+      const allSessionsRes = await app.inject({
+        method: 'GET',
+        url: '/api/v1/auth/sessions?all=true',
+        headers: { authorization: `Bearer ${accessToken}` },
+      });
+
+      expect(allSessionsRes.statusCode).toBe(200);
+      const allSessionsBody = JSON.parse(allSessionsRes.body);
+      expect(allSessionsBody.success).toBe(true);
+      expect(allSessionsBody.currentSessionId).toBeDefined();
+      expect(allSessionsBody.sessions.length).toBeGreaterThanOrEqual(1);
+      expect(allSessionsBody.sessions[0].user_email).toBe(testAdminEmail);
+      expect(allSessionsBody.sessions[0].user_name).toBeDefined();
 
       // Logout
       const logoutRes = await app.inject({

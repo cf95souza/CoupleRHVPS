@@ -173,8 +173,12 @@ async function executeRequest<T>(
 ): Promise<T> {
   const url = endpoint.startsWith('http') ? endpoint : `${env.API_URL}${endpoint}`;
   const headers = new Headers(options.headers || {});
+  const hasBody =
+    options.body !== undefined &&
+    options.body !== null &&
+    !(typeof options.body === 'string' && options.body.length === 0);
 
-  if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
+  if (hasBody && !headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -228,9 +232,10 @@ async function executeRequest<T>(
     try {
       const backup = getSessionBackup();
       const rToken = backup?.refreshToken;
+      const hasSessionContext = Boolean(rToken || inMemoryAccessToken);
 
-      // Se não há refresh token local, não dispara requisição avulsa fadada ao 401
-      if (!rToken && !document.cookie.includes('couplerh_refresh_token')) {
+      // Se não há refresh token nem sessão ativa em memória, não dispara requisição avulsa fadada ao 401
+      if (!hasSessionContext) {
         throw new ApiError('Sessão expirada. Faça login novamente.', 401, null, 'SESSION_EXPIRED');
       }
 
@@ -598,7 +603,9 @@ export const apiClient = {
     async refresh(forcedRefreshToken?: string) {
       const backup = getSessionBackup();
       const rToken = forcedRefreshToken || backup?.refreshToken;
-      if (!rToken && !document.cookie.includes('couplerh_refresh_token')) {
+      const hasCookie =
+        typeof document !== 'undefined' && document.cookie.includes('couplerh_refresh_token');
+      if (!rToken && !inMemoryAccessToken && !hasCookie) {
         throw new ApiError('Nenhum refresh token disponível.', 401);
       }
       const res = await apiClient.post<any>('/api/v1/auth/refresh', rToken ? { refreshToken: rToken } : {}, {

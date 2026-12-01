@@ -16,6 +16,10 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiClient } from '../../lib/apiClient';
+import {
+  formatPayrollPeriodOption,
+  formatReconciliationStatus,
+} from '../../utils/payrollLabels';
 import { useCompany } from '../../contexts/CompanyContext';
 import {
   payrollObligationsService,
@@ -273,7 +277,7 @@ export default function AccountingHub() {
             <option value="">Selecione a competência...</option>
             {periods.map((p) => (
               <option key={p.id} value={p.id}>
-                {String(p.month).padStart(2, '0')}/{p.year} — {p.type} ({p.status})
+                {formatPayrollPeriodOption(p, true)}
               </option>
             ))}
           </select>
@@ -547,7 +551,7 @@ export default function AccountingHub() {
                       <div className="space-y-1">
                         <div>
                           <strong>Última Remessa:</strong> {cnabInfo.latest.file_name} ·{' '}
-                          <span className="font-mono">Status: {cnabInfo.latest.status}</span> · Total:{' '}
+                          <span className="font-mono">Status: {formatReconciliationStatus(cnabInfo.latest.status)}</span> · Total:{' '}
                           <strong className="font-mono text-emerald-700">{fmt(cnabInfo.latest.total_amount)}</strong>
                         </div>
                         <span className="font-mono text-slate-600 block">
@@ -664,7 +668,7 @@ export default function AccountingHub() {
                                 r.status === 'MATCHED' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
                               }`}
                             >
-                              {r.status} ({fmt(r.diff_amount)})
+                              {formatReconciliationStatus(r.status)} ({fmt(r.diff_amount)})
                             </span>
                           </div>
                         ))}

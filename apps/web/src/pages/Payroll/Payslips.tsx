@@ -12,6 +12,7 @@ import {
   Code
 } from "lucide-react";
 import { supabase } from "../../lib/apiClient";
+import { formatPayrollPeriodType } from "../../utils/payrollLabels";
 import { Pagination } from "../../components/Pagination";
 import { useCompany } from "../../contexts/CompanyContext";
 import { toast } from 'sonner';
@@ -249,15 +250,7 @@ export default function Payslips() {
 
   const getPeriodLabel = (p: PayrollPeriod) => {
     const month = p.month.toString().padStart(2, "0");
-    const types = {
-      MONTHLY: "Mensal",
-      ADVANCE: "Adiantamento",
-      VACATION: "Férias",
-      THIRTEENTH: "13º Salário",
-      SEVERANCE: "Rescisão"
-    };
-    const t = types[p.type as keyof typeof types] || p.type;
-    return `${month}/${p.year} - ${t}`;
+    return `${month}/${p.year} - ${formatPayrollPeriodType(p.type)}`;
   };
 
   const filteredPayslips = payslips.filter((c) => {

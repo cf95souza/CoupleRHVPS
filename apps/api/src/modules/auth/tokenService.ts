@@ -239,15 +239,37 @@ export class TokenService {
   }
 
   /**
-   * Revoga uma sessão ativa pelo ID independentemente de usuário (uso restrito de governança/admin)
+   * Revoga uma sessão ativa pelo ID dentro do escopo do tenant (uso restrito de governança/admin)
    */
-  public async adminRevokeSession(sessionId: string): Promise<boolean> {
+  public async adminRevokeSession(
+    sessionId: string,
+    tenantId?: string,
+    client?: pg.PoolClient
+  ): Promise<boolean> {
+    const executor = client || this.pool;
+    if (tenantId) {
+      const query = `
+        UPDATE public.user_sessions s
+        SET revoked_at = NOW()
+        WHERE s.id = $1
+          AND s.revoked_at IS NULL
+          AND EXISTS (
+            SELECT 1
+            FROM public.tenant_users tu
+            WHERE tu.user_id = s.user_id
+              AND tu.tenant_id = $2
+          );
+      `;
+      const res = await executor.query(query, [sessionId, tenantId]);
+      return (res.rowCount ?? 0) > 0;
+    }
+
     const query = `
       UPDATE public.user_sessions
       SET revoked_at = NOW()
       WHERE id = $1 AND revoked_at IS NULL;
     `;
-    const res = await this.pool.query(query, [sessionId]);
+    const res = await executor.query(query, [sessionId]);
     return (res.rowCount ?? 0) > 0;
   }
 
@@ -255,28 +277,6 @@ export class TokenService {
    * Lista as sessões ativas do usuário
    */
   public async getActiveSessions(userId: string): Promise<Array<{
-    id: string;
-    aal: string;
-    ip_address: string | null;
-    user_agent: string | null;
-    created_at: string;
-    last_seen_at: string;
-    expires_at: string;
-  }>> {
-    const query = `
-      SELECT id, aal, ip_address, user_agent, created_at, last_seen_at, expires_at
-      FROM public.user_sessions
-      WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
-      ORDER BY last_seen_at DESC;
-    `;
-    const res = await this.pool.query(query, [userId]);
-    return res.rows;
-  }
-
-  /**
-   * Lista todas as sessões ativas dos usuários de um determinado Tenant (Visão de Governança)
-   */
-  public async getTenantActiveSessions(tenantId: string): Promise<Array<{
     id: string;
     user_id: string;
     user_email: string;
@@ -289,18 +289,66 @@ export class TokenService {
     expires_at: string;
   }>> {
     const query = `
-      SELECT 
-        s.id, s.user_id, s.aal, s.ip_address, s.user_agent, s.created_at, s.last_seen_at, s.expires_at,
-        u.email as user_email,
-        COALESCE(up.full_name, u.email) as user_name
+      SELECT
+        s.id,
+        s.user_id,
+        s.aal,
+        host(s.ip_address) AS ip_address,
+        s.user_agent,
+        s.created_at,
+        s.last_seen_at,
+        s.expires_at,
+        u.email::text AS user_email,
+        COALESCE(NULLIF(TRIM(u.full_name), ''), u.email::text) AS user_name
+      FROM public.user_sessions s
+      JOIN public.users u ON u.id = s.user_id AND u.deleted_at IS NULL
+      WHERE s.user_id = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()
+      ORDER BY s.last_seen_at DESC;
+    `;
+    const res = await this.pool.query(query, [userId]);
+    return res.rows;
+  }
+
+  /**
+   * Lista todas as sessões ativas dos usuários de um determinado Tenant (Visão de Governança)
+   * Usa projeção segura diretamente de public.users (sem depender de public.user_profiles)
+   * e aceita PoolClient transacional para respeitar RLS de public.tenant_users.
+   */
+  public async getTenantActiveSessions(
+    tenantId: string,
+    client?: pg.PoolClient
+  ): Promise<Array<{
+    id: string;
+    user_id: string;
+    user_email: string;
+    user_name: string;
+    aal: string;
+    ip_address: string | null;
+    user_agent: string | null;
+    created_at: string;
+    last_seen_at: string;
+    expires_at: string;
+  }>> {
+    const executor = client || this.pool;
+    const query = `
+      SELECT
+        s.id,
+        s.user_id,
+        s.aal,
+        host(s.ip_address) AS ip_address,
+        s.user_agent,
+        s.created_at,
+        s.last_seen_at,
+        s.expires_at,
+        u.email::text AS user_email,
+        COALESCE(NULLIF(TRIM(u.full_name), ''), u.email::text) AS user_name
       FROM public.user_sessions s
       JOIN public.tenant_users tu ON tu.user_id = s.user_id AND tu.tenant_id = $1
-      JOIN public.users u ON u.id = s.user_id
-      LEFT JOIN public.user_profiles up ON up.id = s.user_id
+      JOIN public.users u ON u.id = s.user_id AND u.deleted_at IS NULL
       WHERE s.revoked_at IS NULL AND s.expires_at > NOW()
       ORDER BY s.last_seen_at DESC;
     `;
-    const res = await this.pool.query(query, [tenantId]);
+    const res = await executor.query(query, [tenantId]);
     return res.rows;
   }
 

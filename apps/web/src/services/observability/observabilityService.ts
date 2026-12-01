@@ -314,8 +314,13 @@ export class ObservabilityService {
       subsystem?: AlertSubsystem;
       resolved?: boolean;
       limit?: number;
+      throwOnError?: boolean;
     }
   ): Promise<SystemOperationalAlert[]> {
+    if (!tenantId || tenantId === 'unknown') {
+      return [];
+    }
+
     try {
       let query = supabase
         .from('system_operational_alerts')
@@ -338,12 +343,18 @@ export class ObservabilityService {
       const { data, error } = await query;
       if (error) {
         console.warn('Erro ao consultar alertas operacionais:', error.message);
+        if (options?.throwOnError) {
+          throw new Error(error.message || 'Erro ao consultar alertas operacionais.');
+        }
         return [];
       }
 
       return (data as SystemOperationalAlert[]) || [];
     } catch (err) {
       console.warn('Exceção ao consultar alertas operacionais:', err);
+      if (options?.throwOnError) {
+        throw err;
+      }
       return [];
     }
   }
@@ -357,14 +368,19 @@ export class ObservabilityService {
     notes?: string
   ): Promise<boolean> {
     try {
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const payload: Record<string, unknown> = {
+        resolved: true,
+        resolved_at: new Date().toISOString(),
+        resolution_notes: notes || 'Alerta tratado e resolvido pelo operador.'
+      };
+      if (resolvedByUserId && uuidRegex.test(resolvedByUserId)) {
+        payload.resolved_by = resolvedByUserId;
+      }
+
       const { error } = await supabase
         .from('system_operational_alerts')
-        .update({
-          resolved: true,
-          resolved_at: new Date().toISOString(),
-          resolved_by: resolvedByUserId,
-          resolution_notes: notes || 'Alerta tratado e resolvido pelo operador.'
-        })
+        .update(payload)
         .eq('id', alertId);
 
       if (error) {

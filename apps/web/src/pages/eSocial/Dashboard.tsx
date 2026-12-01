@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useCompany } from "../../contexts/CompanyContext";
+import { formatPayrollPeriodOption } from "../../utils/payrollLabels";
 import { Pagination } from "../../components/Pagination";
 import {
   EsocialService,
@@ -386,7 +387,7 @@ export default function ESocialDashboard() {
                 >
                   {periods.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {String(p.month).padStart(2, '0')}/{p.year} ({p.type})
+                      {formatPayrollPeriodOption(p, false)}
                     </option>
                   ))}
                 </select>

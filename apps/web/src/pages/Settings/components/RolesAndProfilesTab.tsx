@@ -5,7 +5,7 @@ import {
   UserCheck, LogOut, Clock, Smartphone, AlertTriangle, ShieldCheck
 } from "lucide-react";
 import { apiClient, supabase } from "../../../lib/apiClient";
-import InviteUserModal from "./InviteUserModal";
+import CreateUserModal, { type CompanyOption } from "./CreateUserModal";
 import RoleModal from "./RoleModal";
 import EditUserModal from "./EditUserModal";
 import { toast } from 'sonner';
@@ -49,6 +49,7 @@ export default function RolesAndProfilesTab() {
   
   const [users, setUsers] = useState<TenantUserDetails[]>([]);
   const [workers, setWorkers] = useState<WorkerOption[]>([]);
+  const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [rolePermissions, setRolePermissions] = useState<string[]>([]);
@@ -59,7 +60,7 @@ export default function RolesAndProfilesTab() {
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [loadingSessions, setLoadingSessions] = useState(false);
   
-  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
+  const [isCreateUserModalOpen, setIsCreateUserModalOpen] = useState(false);
   const [isEditUserModalOpen, setIsEditUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<TenantUserDetails | null>(null);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
@@ -97,14 +98,26 @@ export default function RolesAndProfilesTab() {
       if (permsError) throw permsError;
       setPermissions(permsData || []);
 
-      // 3. Fetch Enriched Users and Workers
-      const [enrichedUsers, availableWorkers] = await Promise.all([
+      // 3. Fetch Enriched Users, Workers and Companies
+      const [enrichedUsers, availableWorkers, companiesRes] = await Promise.all([
         UserManagementService.fetchTenantUsers(),
         UserManagementService.fetchAvailableWorkers(),
+        apiClient
+          .get<{ success: boolean; data: CompanyOption[] }>('/api/v1/users/me/companies')
+          .catch(() => null),
       ]);
 
       setUsers(enrichedUsers);
       setWorkers(availableWorkers);
+      if (companiesRes?.data?.data && Array.isArray(companiesRes.data.data)) {
+        setCompanies(companiesRes.data.data);
+      } else {
+        const { data: compFallback } = await supabase
+          .from('companies')
+          .select('id, corporate_name, trade_name, cnpj')
+          .order('corporate_name');
+        setCompanies((compFallback as CompanyOption[]) || []);
+      }
 
     } catch (err) {
       console.error("Erro ao buscar dados RBAC:", err);
@@ -364,10 +377,10 @@ export default function RolesAndProfilesTab() {
                 <p className="text-xs text-slate-500">Controle de credenciais, papéis, escopo organizacional e colaboradores vinculados</p>
               </div>
               <button 
-                onClick={() => setIsInviteModalOpen(true)}
-                className="btn-primary py-2 px-4 shadow-sm text-sm flex items-center gap-2">
+                onClick={() => setIsCreateUserModalOpen(true)}
+                className="bg-primary-600 hover:bg-primary-700 text-white font-semibold py-2 px-4 rounded-lg shadow-sm text-sm flex items-center gap-2 transition-colors cursor-pointer">
                 <UserPlus size={16} />
-                <span>Convidar Usuário</span>
+                <span>+ Criar Usuário</span>
               </button>
             </div>
             
@@ -700,11 +713,12 @@ export default function RolesAndProfilesTab() {
         )}
       </div>
 
-      <InviteUserModal 
-        isOpen={isInviteModalOpen} 
-        onClose={() => setIsInviteModalOpen(false)}
+      <CreateUserModal 
+        isOpen={isCreateUserModalOpen} 
+        onClose={() => setIsCreateUserModalOpen(false)}
         roles={roles}
         workers={workers}
+        companies={companies}
         onSuccess={fetchData}
       />
 

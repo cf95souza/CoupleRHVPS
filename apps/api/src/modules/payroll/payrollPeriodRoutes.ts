@@ -110,93 +110,104 @@ export const payrollPeriodRoutes: FastifyPluginAsync = async (app) => {
       const tenantId = request.user!.tenant_id!;
       const competenceDate = `${d.year}-${String(d.month).padStart(2, '0')}-01`;
 
-      const period = await request.withContext(async (client) => {
-        let resolvedPaymentDate = d.payment_date || null;
-
-        if (!resolvedPaymentDate) {
+      try {
+        const result = await request.withContext(async (client) => {
           const { rows: compRows } = await client.query(
-            `SELECT labor_config FROM public.companies WHERE id = $1::uuid AND tenant_id = $2::uuid;`,
+            `SELECT id, labor_config FROM public.companies WHERE id = $1::uuid AND tenant_id = $2::uuid;`,
             [d.company_id, tenantId]
           );
-          const laborConfig = compRows[0]?.labor_config || {};
+          if (compRows.length === 0) {
+            return { companyNotFound: true as const };
+          }
 
-          const { rows: holRows } = await client.query(
-            `SELECT date FROM public.holidays
-             WHERE (tenant_id IS NULL OR tenant_id = $1::uuid)
-               AND status = 'ACTIVE'
-               AND date >= $2::date
-               AND date <= ($2::date + INTERVAL '2 months');`,
-            [tenantId, competenceDate]
-          );
-          const holidaysIso = holRows.map((h: any) =>
-            h.date instanceof Date
-              ? h.date.toISOString().slice(0, 10)
-              : String(h.date).slice(0, 10)
-          );
+          let resolvedPaymentDate = d.payment_date || null;
 
-          resolvedPaymentDate = calculateDefaultPaymentDate(
-            d.year,
-            d.month,
-            d.type,
-            laborConfig,
-            holidaysIso
-          );
-        }
+          if (!resolvedPaymentDate) {
+            const laborConfig = compRows[0]?.labor_config || {};
 
-        if (d.type === 'COMPLEMENTARY') {
-          const { rows } = await client.query(
-            `INSERT INTO public.payroll_periods (
-               tenant_id, company_id, year, month, type, status,
-               payment_date, competence_date, irrf_regime, parent_period_id
-             ) VALUES (
-               $1::uuid, $2::uuid, $3, $4, $5, 'DRAFT',
-               $6::date, $7::date, $8, $9::uuid
-             )
-             ON CONFLICT (tenant_id, company_id, year, month, type) DO UPDATE SET
-               parent_period_id = COALESCE(EXCLUDED.parent_period_id, public.payroll_periods.parent_period_id),
-               updated_at = NOW()
-             RETURNING *;`,
-            [
-              tenantId,
-              d.company_id,
+            const { rows: holRows } = await client.query(
+              `SELECT date FROM public.holidays
+               WHERE (tenant_id IS NULL OR tenant_id = $1::uuid)
+                 AND COALESCE(status, 'ACTIVE') = 'ACTIVE'
+                 AND date >= $2::date
+                 AND date <= ($2::date + INTERVAL '2 months');`,
+              [tenantId, competenceDate]
+            );
+            const holidaysIso = holRows.map((h: any) =>
+              h.date instanceof Date
+                ? h.date.toISOString().slice(0, 10)
+                : String(h.date).slice(0, 10)
+            );
+
+            resolvedPaymentDate = calculateDefaultPaymentDate(
               d.year,
               d.month,
               d.type,
-              resolvedPaymentDate,
-              competenceDate,
-              d.irrf_regime,
-              d.parent_period_id || null,
-            ]
+              laborConfig,
+              holidaysIso
+            );
+          }
+
+          if (d.type === 'COMPLEMENTARY') {
+            const { rows } = await client.query(
+              `INSERT INTO public.payroll_periods (
+                 tenant_id, company_id, year, month, type, status,
+                 payment_date, competence_date, irrf_regime, parent_period_id
+               ) VALUES (
+                 $1::uuid, $2::uuid, $3, $4, $5, 'DRAFT',
+                 $6::date, $7::date, $8, $9::uuid
+               )
+               ON CONFLICT (tenant_id, company_id, year, month, type) DO UPDATE SET
+                 parent_period_id = COALESCE(EXCLUDED.parent_period_id, public.payroll_periods.parent_period_id),
+                 updated_at = NOW()
+               RETURNING *;`,
+              [
+                tenantId,
+                d.company_id,
+                d.year,
+                d.month,
+                d.type,
+                resolvedPaymentDate,
+                competenceDate,
+                d.irrf_regime,
+                d.parent_period_id || null,
+              ]
+            );
+            return { period: rows[0] };
+          }
+
+          // Inserção atômica e idempotente (evita race condition 23505 em requisições concorrentes)
+          const { rows: upserted } = await client.query(
+            `INSERT INTO public.payroll_periods (
+               tenant_id, company_id, year, month, type, status,
+               payment_date, competence_date, irrf_regime
+             ) VALUES (
+               $1::uuid, $2::uuid, $3, $4, $5, 'DRAFT',
+               $6::date, $7::date, $8
+             )
+             ON CONFLICT (tenant_id, company_id, year, month, type) DO UPDATE SET
+               updated_at = NOW()
+             RETURNING *;`,
+            [tenantId, d.company_id, d.year, d.month, d.type, resolvedPaymentDate, competenceDate, d.irrf_regime]
           );
-          return rows[0];
+          return { period: upserted[0] };
+        });
+
+        if ('companyNotFound' in result && result.companyNotFound) {
+          return reply.status(404).send({
+            success: false,
+            error: 'Empresa não encontrada nesta organização.',
+          });
         }
 
-        const { rows: existing } = await client.query(
-          `SELECT * FROM public.payroll_periods
-           WHERE tenant_id = $1::uuid AND company_id = $2::uuid
-             AND year = $3 AND month = $4 AND type = $5
-           LIMIT 1;`,
-          [tenantId, d.company_id, d.year, d.month, d.type]
-        );
-        if (existing.length > 0) {
-          return existing[0];
-        }
-
-        const { rows: inserted } = await client.query(
-          `INSERT INTO public.payroll_periods (
-             tenant_id, company_id, year, month, type, status,
-             payment_date, competence_date, irrf_regime
-           ) VALUES (
-             $1::uuid, $2::uuid, $3, $4, $5, 'DRAFT',
-             $6::date, $7::date, $8
-           )
-           RETURNING *;`,
-          [tenantId, d.company_id, d.year, d.month, d.type, resolvedPaymentDate, competenceDate, d.irrf_regime]
-        );
-        return inserted[0];
-      });
-
-      return reply.status(201).send({ success: true, data: period });
+        return reply.status(201).send({ success: true, data: result.period });
+      } catch (err: any) {
+        request.log.error(err, '[PAYROLL_PERIODS] Erro ao criar competência de folha');
+        return reply.status(500).send({
+          success: false,
+          error: err?.message || 'Erro interno ao criar competência de folha.',
+        });
+      }
     }
   );
 
