@@ -26,7 +26,10 @@ import { toast } from 'sonner';
 import { confirmDialog } from '../../components/ConfirmDialogProvider';
 import { promptDialog } from '../../components/PromptDialogProvider';
 import { PrePayrollAuditModal } from "../../components/payroll/PrePayrollAuditModal";
-import { formatPayrollPeriodType } from "../../utils/payrollLabels";
+import {
+  formatPayrollPeriodStatus,
+  formatPayrollPeriodType,
+} from "../../utils/payrollLabels";
 import { PayrollComparisonModal } from "../../components/payroll/PayrollComparisonModal";
 import { PayrollClosureModal } from "../../components/payroll/PayrollClosureModal";
 import { PayrollReopenModal } from "../../components/payroll/PayrollReopenModal";
@@ -136,6 +139,12 @@ export default function () {
   const [newPeriodPaymentDate, setNewPeriodPaymentDate] = useState("");
   const [newPeriodIrrfRegime, setNewPeriodIrrfRegime] = useState<"CASH" | "COMPETENCE">("CASH");
 
+  // Filtros e agrupamento escalável de Competências (Ano / Mês / Status + Accordions)
+  const [filterYear, setFilterYear] = useState<string>("ALL");
+  const [filterMonth, setFilterMonth] = useState<string>("ALL");
+  const [filterStatus, setFilterStatus] = useState<string>("ALL");
+  const [expandedMonthKeys, setExpandedMonthKeys] = useState<Record<string, boolean>>({});
+
   // Auditoria de Pré-folha
   const [showAuditModal, setShowAuditModal] = useState(false);
 
@@ -184,28 +193,8 @@ export default function () {
       .single();
 
     if (tenantData) {
-      // Create current period if it doesn't exist
-      if (selectedCompanyId) {
-        const { data: existing } = await supabase
-          .from("payroll_periods")
-          .select("*")
-          .eq("tenant_id", tenantData.tenant_id)
-          .eq("company_id", selectedCompanyId)
-          .eq("month", currentMonth)
-          .eq("year", currentYear)
-          .eq("type", "MONTHLY");
-
-        if (!existing || existing.length === 0) {
-          await apiClient.post('/api/v1/payroll/periods', {
-            company_id: selectedCompanyId,
-            month: currentMonth,
-            year: currentYear,
-            type: 'MONTHLY',
-            irrf_regime: 'CASH',
-          });
-        }
-      }
-
+      // Não recria automaticamente competências do mês corrente ao carregar ou excluir:
+      // o DP decide explicitamente qual mês/tipo abrir (ex.: ainda fechando Novembro em Dezembro).
       let query = supabase
         .from("payroll_periods")
         .select("*")
@@ -231,15 +220,30 @@ export default function () {
             if (p.year === todayYear && p.month > todayMonth) return false;
           }
           return true;
+        }) as PayrollPeriod[];
+
+        setPeriods(filteredData);
+
+        // Inicializa expansão dos 2 meses mais recentes para manter o painel limpo e legível
+        setExpandedMonthKeys((prev) => {
+          if (Object.keys(prev).length > 0) return prev;
+          const initial: Record<string, boolean> = {};
+          const uniqueKeys = Array.from(new Set(filteredData.map((p) => `${p.year}-${String(p.month).padStart(2, '0')}`)));
+          uniqueKeys.slice(0, 2).forEach((k) => {
+            initial[k] = true;
+          });
+          return initial;
         });
 
-        setPeriods(filteredData as PayrollPeriod[]);
-        if (!activePeriod && filteredData.length > 0) {
-          selectPeriod(filteredData[0] as PayrollPeriod);
-        } else if (activePeriod) {
-          const updatedActive = filteredData.find((p: any) => p.id === activePeriod.id);
-          if (updatedActive) selectPeriod(updatedActive as PayrollPeriod);
-          else if (filteredData.length > 0) selectPeriod(filteredData[0] as PayrollPeriod);
+        if (filteredData.length === 0) {
+          setActivePeriod(null);
+          setPayslips([]);
+        } else if (!activePeriod) {
+          selectPeriod(filteredData[0]);
+        } else {
+          const updatedActive = filteredData.find((p) => p.id === activePeriod.id);
+          if (updatedActive) selectPeriod(updatedActive);
+          else selectPeriod(filteredData[0]);
         }
       }
     }
@@ -249,7 +253,7 @@ export default function () {
   const createCustomPeriod = async () => {
     if (!selectedCompanyId) return;
     try {
-      await apiClient.post('/api/v1/payroll/periods', {
+      const res = await apiClient.post<{ success?: boolean; data?: PayrollPeriod }>('/api/v1/payroll/periods', {
         company_id: selectedCompanyId,
         month: newPeriodMonth,
         year: newPeriodYear,
@@ -257,28 +261,35 @@ export default function () {
         payment_date: newPeriodPaymentDate || null,
         irrf_regime: newPeriodIrrfRegime,
       });
+      const created = res?.data;
       setShowNewPeriodModal(false);
       setNewPeriodPaymentDate("");
-      fetchPeriods();
+      if (created?.id) {
+        const key = `${created.year}-${String(created.month).padStart(2, '0')}`;
+        setExpandedMonthKeys((prev) => ({ ...prev, [key]: true }));
+        setFilterYear("ALL");
+        setFilterMonth("ALL");
+        setFilterStatus("ALL");
+        setActivePeriod(created);
+      }
+      toast.success('Competência criada com sucesso.');
+      await fetchPeriods();
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao criar competência.');
     }
   };
 
-  const createPeriodByType = async (type: string) => {
-    if (!selectedCompanyId) return;
-    try {
-      await apiClient.post('/api/v1/payroll/periods', {
-        company_id: selectedCompanyId,
-        month: currentMonth,
-        year: currentYear,
-        type,
-        irrf_regime: 'CASH',
-      });
-      fetchPeriods();
-    } catch (err: any) {
-      toast.error(err?.message || 'Erro ao gerar competência.');
+  const openNewPeriodWithType = (type: string) => {
+    setNewPeriodType(type);
+    if (activePeriod) {
+      setNewPeriodMonth(activePeriod.month);
+      setNewPeriodYear(activePeriod.year);
+    } else {
+      setNewPeriodMonth(currentMonth);
+      setNewPeriodYear(currentYear);
     }
+    setNewPeriodPaymentDate("");
+    setShowNewPeriodModal(true);
   };
 
   const createComplementaryPeriod = async () => {
@@ -380,28 +391,63 @@ export default function () {
 
   const deletePeriod = async () => {
     if (!activePeriod) return;
-    if (activePeriod.status === 'CLOSED') {
-      toast.error("Não é possível excluir uma folha fechada.");
+
+    // 1. Trava obrigatória para folha fechada/paga
+    if (activePeriod.status === 'CLOSED' || activePeriod.status === 'PAID') {
+      toast.error("Não é possível excluir uma folha fechada ou paga. Reabra a competência com auditoria antes de alterar.");
       return;
     }
-    
-    if (!await confirmDialog("Tem certeza que deseja excluir esta folha? Todos os lançamentos serão perdidos.")) return;
-    
+
+    // 2. Trava para folha em processamento ativo
+    if (activePeriod.status === 'CALCULATING' || activePeriod.status === 'PROCESSING') {
+      toast.error("Aguarde o término do processamento antes de excluir esta competência.");
+      return;
+    }
+
+    // 3. Verificação real no banco se já existem holerites ou cálculo gerado
+    let existingPayslipsCount = payslips.length;
+    try {
+      const { data: periodPayslips } = await supabase
+        .from('payslips')
+        .select('id')
+        .eq('period_id', activePeriod.id);
+      if (Array.isArray(periodPayslips)) {
+        existingPayslipsCount = periodPayslips.length;
+      }
+    } catch {
+      // Fallback para contagem local
+    }
+
+    const isCalculatedOrHasPayslips =
+      ['CALCULATED', 'CONFERENCE', 'APPROVED', 'REOPENED'].includes(activePeriod.status) ||
+      Boolean(activePeriod.processing_date) ||
+      existingPayslipsCount > 0;
+
+    const periodTitle = `${getMonthName(activePeriod.month)}/${activePeriod.year} — ${formatPayrollPeriodType(activePeriod.type)}`;
+    const confirmMessage = isCalculatedOrHasPayslips
+      ? `ATENÇÃO: A folha "${periodTitle}" já foi calculada (status: ${formatPayrollPeriodStatus(activePeriod.status)} | ${existingPayslipsCount} holerite(s) gerado(s)).\n\nAo confirmar, todos os holerites, eventos vinculados e memórias de cálculo desta competência serão excluídos permanentemente.\n\nDeseja realmente excluir esta folha?`
+      : `Deseja excluir a competência "${periodTitle}" (${formatPayrollPeriodStatus(activePeriod.status)}, sem holerites gerados)?`;
+
+    if (!await confirmDialog(confirmMessage)) return;
+
     setProcessing(true);
     try {
+      const deletingId = activePeriod.id;
       const { error } = await supabase
         .from('payroll_periods')
         .delete()
-        .eq('id', activePeriod.id);
-        
+        .eq('id', deletingId);
+
       if (error) throw error;
-      
-      toast.success("Folha excluída com sucesso.");
+
+      toast.success(`Competência ${periodTitle} excluída com sucesso.`);
       setActivePeriod(null);
+      setPayslips([]);
+      setPeriods((prev) => prev.filter((p) => p.id !== deletingId));
       await fetchPeriods();
     } catch (err: any) {
       console.error(err);
-      toast.error("Erro ao excluir folha: " + err.message);
+      toast.error("Erro ao excluir folha: " + (err?.message || 'Falha inesperada'));
     } finally {
       setProcessing(false);
     }
@@ -634,57 +680,123 @@ export default function () {
     return true;
   });
 
+  // Anos disponíveis e agrupamento escalável por Mês/Ano para suportar múltiplos anos e 3+ folhas/mês
+  const availableYears = Array.from(new Set(periods.map((p) => p.year))).sort((a, b) => b - a);
+
+  const filteredPeriods = periods.filter((p) => {
+    if (filterYear !== "ALL" && String(p.year) !== filterYear) return false;
+    if (filterMonth !== "ALL" && String(p.month) !== filterMonth) return false;
+    if (filterStatus === "OPEN" && !["DRAFT", "OPEN", "REOPENED"].includes(p.status)) return false;
+    if (filterStatus === "CALCULATED" && !["CALCULATED", "CONFERENCE", "APPROVED"].includes(p.status)) return false;
+    if (filterStatus === "CLOSED" && !["CLOSED", "PAID"].includes(p.status)) return false;
+    return true;
+  });
+
+  const groupedPeriodsByMonth = (() => {
+    const groupsMap = new Map<string, { key: string; year: number; month: number; items: PayrollPeriod[] }>();
+    for (const p of filteredPeriods) {
+      const key = `${p.year}-${String(p.month).padStart(2, '0')}`;
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, { key, year: p.year, month: p.month, items: [] });
+      }
+      groupsMap.get(key)!.items.push(p);
+    }
+    return Array.from(groupsMap.values());
+  })();
+
+  const toggleMonthGroup = (key: string) => {
+    setExpandedMonthKeys((prev) => ({
+      ...prev,
+      [key]: prev[key] === undefined ? false : !prev[key],
+    }));
+  };
+
+  const getPeriodStatusBadge = (p: PayrollPeriod) => {
+    if (p.status === 'CLOSED' || p.status === 'PAID') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+          <CheckCircle2 size={11} /> {formatPayrollPeriodStatus(p.status)}
+        </span>
+      );
+    }
+    if (['CALCULATED', 'CONFERENCE', 'APPROVED'].includes(p.status) || p.processing_date) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 shrink-0">
+          <CheckCircle2 size={11} /> {p.status === 'DRAFT' ? 'Calculada' : formatPayrollPeriodStatus(p.status)}
+        </span>
+      );
+    }
+    if (p.status === 'REOPENED') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200 shrink-0">
+          Reaberta
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+        {formatPayrollPeriodStatus(p.status)}
+      </span>
+    );
+  };
+
   return (
-    <div className="animate-fade-up max-w-6xl mx-auto">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 font-display flex items-center gap-3">
-            <Play className="text-primary-600 fill-primary-600" />
+    <div className="animate-fade-up w-full max-w-full overflow-x-hidden">
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-6 gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-display flex items-center gap-2.5">
+            <Play className="text-primary-600 fill-primary-600 shrink-0" size={22} />
             Processamento de Folha
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Acione o motor de regras e calcule os holerites do mês.
+            Acione o motor de regras e calcule os holerites da competência selecionada.
           </p>
         </div>
-        <div className="flex gap-2 flex-wrap justify-end">
-                    <button
-            onClick={async () => setShowNewPeriodModal(true)}
-            className="btn-primary flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium shadow-sm transition-all"
+        <div className="flex gap-2 flex-wrap items-center">
+          <button
+            type="button"
+            onClick={() => openNewPeriodWithType("MONTHLY")}
+            className="bg-primary-600 hover:bg-primary-700 text-white flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer"
             title="Abrir Nova Competência"
           >
             + Nova Competência
           </button>
           <button
-            onClick={async () => createPeriodByType("ADVANCE")}
-            className="btn-secondary whitespace-nowrap bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium shadow-sm transition-all"
+            type="button"
+            onClick={() => openNewPeriodWithType("ADVANCE")}
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar Competência de Adiantamento (Dia 15/20)"
           >
             + Adiantamento
           </button>
           <button
-            onClick={async () => createPeriodByType("THIRTEENTH_1")}
-            className="btn-secondary whitespace-nowrap bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium shadow-sm transition-all"
+            type="button"
+            onClick={() => openNewPeriodWithType("THIRTEENTH_1")}
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar 1ª Parcela do 13º Salário (até 30/Nov)"
           >
             + 13º (1ª Parc)
           </button>
           <button
-            onClick={async () => createPeriodByType("THIRTEENTH_2")}
-            className="btn-secondary whitespace-nowrap bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium shadow-sm transition-all"
+            type="button"
+            onClick={() => openNewPeriodWithType("THIRTEENTH_2")}
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar 2ª Parcela do 13º Salário (até 20/Dez)"
           >
             + 13º (2ª Parc)
           </button>
           <button
-            onClick={async () => createPeriodByType("THIRTEENTH_SINGLE")}
-            className="btn-secondary whitespace-nowrap bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium shadow-sm transition-all"
+            type="button"
+            onClick={() => openNewPeriodWithType("THIRTEENTH_SINGLE")}
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar Parcela Única do 13º Salário (até 30/Nov - Lei 4.749/65)"
           >
             + 13º (Parc. Única)
           </button>
           <button
-            onClick={async () => setShowComplementModal(true)}
-            className="btn-secondary whitespace-nowrap bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium shadow-sm transition-all"
+            type="button"
+            onClick={() => setShowComplementModal(true)}
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar Folha Complementar"
           >
             + Complementar
@@ -692,52 +804,196 @@ export default function () {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        {/* Competências Sidebar */}
-        <div className="col-span-1 space-y-4">
-          <div className="panel p-0 overflow-hidden">
-            <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 font-bold text-slate-700 text-sm flex items-center gap-2 uppercase tracking-widest">
-              <Calendar size={16} /> Competências
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Competências Sidebar (Escalável por Ano / Mês / Status com Accordions) */}
+        <div className="lg:col-span-4 xl:col-span-3 min-w-0">
+          <div className="panel p-0 overflow-hidden bg-white border border-slate-200 rounded-xl shadow-sm">
+            <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2">
+              <div className="font-bold text-slate-700 text-xs flex items-center gap-2 uppercase tracking-wider">
+                <Calendar size={15} className="text-primary-600" /> Competências
+              </div>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700">
+                {filteredPeriods.length}
+              </span>
             </div>
-            <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
+
+            {/* Filtros compactos de Ano, Mês e Status */}
+            <div className="p-3 bg-slate-50/50 border-b border-slate-200 space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={filterYear}
+                  onChange={(e) => setFilterYear(e.target.value)}
+                  className="text-xs bg-white border border-slate-200 rounded-md px-2 py-1.5 font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+                  aria-label="Filtrar por ano"
+                >
+                  <option value="ALL">Todos anos</option>
+                  {availableYears.map((yr) => (
+                    <option key={yr} value={String(yr)}>
+                      {yr}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={filterMonth}
+                  onChange={(e) => setFilterMonth(e.target.value)}
+                  className="text-xs bg-white border border-slate-200 rounded-md px-2 py-1.5 font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+                  aria-label="Filtrar por mês"
+                >
+                  <option value="ALL">Todos meses</option>
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                    <option key={m} value={String(m)}>
+                      {getMonthName(m)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-md p-0.5">
+                {[
+                  { id: "ALL", label: "Todas" },
+                  { id: "OPEN", label: "Abertas" },
+                  { id: "CALCULATED", label: "Calculadas" },
+                  { id: "CLOSED", label: "Fechadas" },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setFilterStatus(opt.id)}
+                    className={`flex-1 py-1 px-1 text-[10px] font-bold rounded transition-colors cursor-pointer ${
+                      filterStatus === opt.id
+                        ? "bg-primary-600 text-white shadow-xs"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Lista agrupada por Mês/Ano (Accordions) */}
+            <div className="divide-y divide-slate-200 max-h-[560px] overflow-y-auto">
               {loadingPeriods ? (
-                <div className="p-4 text-center">
+                <div className="p-6 text-center">
                   <Loader2 className="animate-spin mx-auto text-primary-500" />
+                  <p className="text-xs text-slate-500 mt-2">Carregando competências...</p>
+                </div>
+              ) : groupedPeriodsByMonth.length === 0 ? (
+                <div className="p-6 text-center space-y-3">
+                  <Calendar className="w-8 h-8 text-slate-300 mx-auto" />
+                  <div>
+                    <p className="text-xs font-bold text-slate-700">
+                      {periods.length === 0
+                        ? "Nenhuma competência aberta"
+                        : "Nenhuma competência neste filtro"}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {periods.length === 0
+                        ? "Clique em '+ Nova Competência' para abrir o mês desejado."
+                        : "Limpe os filtros acima para visualizar outros meses ou anos."}
+                    </p>
+                  </div>
+                  {periods.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterYear("ALL");
+                        setFilterMonth("ALL");
+                        setFilterStatus("ALL");
+                      }}
+                      className="text-xs font-semibold text-primary-600 hover:text-primary-700 underline cursor-pointer"
+                    >
+                      Limpar filtros
+                    </button>
+                  )}
                 </div>
               ) : (
-                periods.map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={async () => selectPeriod(p)}
-                    className={`w-full text-left p-4 hover:bg-slate-50 transition-colors ${activePeriod?.id === p.id ? "bg-primary-50 border-l-4 border-primary-600" : "border-l-4 border-transparent"}`}
-                  >
-                    <div className="font-bold text-slate-900">
-                      {getMonthName(p.month)} / {p.year}
-                    </div>
-                    <div className="text-xs text-slate-500 flex justify-between mt-1">
-                      <span>{p.type === "MONTHLY" ? "Mensal" : p.type === "ADVANCE" ? "Adiantamento" : p.type === "THIRTEENTH_1" ? "13º (1ª Parc)" : p.type === "THIRTEENTH_2" ? "13º (2ª Parc)" : p.type === "THIRTEENTH_SINGLE" ? "13º Parcela Única" : p.type === "THIRTEENTH_COMPLEMENTARY" ? "13º Complementar (Jan)" : p.type === "VACATION" ? "Férias" : p.type === "COMPLEMENTARY" ? "Complementar" : p.type}</span>
-                      {p.processing_date ? (
-                        <span className="text-emerald-600 flex items-center gap-1">
-                          <CheckCircle2 size={12} /> Calculado
-                        </span>
-                      ) : (
-                        <span className="text-amber-600">Aberto</span>
+                groupedPeriodsByMonth.map((group) => {
+                  const hasActiveInGroup = group.items.some((item) => item.id === activePeriod?.id);
+                  const isExpanded =
+                    expandedMonthKeys[group.key] !== undefined
+                      ? expandedMonthKeys[group.key]
+                      : hasActiveInGroup;
+
+                  return (
+                    <div key={group.key} className="bg-white">
+                      <button
+                        type="button"
+                        onClick={() => toggleMonthGroup(group.key)}
+                        className={`w-full px-3.5 py-2.5 flex items-center justify-between text-left transition-colors cursor-pointer ${
+                          hasActiveInGroup
+                            ? "bg-primary-50/70 hover:bg-primary-50"
+                            : "bg-slate-50/60 hover:bg-slate-100/70"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <span className="text-xs font-extrabold text-slate-900 uppercase tracking-wide">
+                            {getMonthName(group.month)} / {group.year}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                            {group.items.length} {group.items.length === 1 ? "folha" : "folhas"}
+                          </span>
+                          {isExpanded ? (
+                            <ChevronUp size={14} className="text-slate-500" />
+                          ) : (
+                            <ChevronDown size={14} className="text-slate-500" />
+                          )}
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="divide-y divide-slate-100 border-t border-slate-100">
+                          {group.items.map((p) => {
+                            const isSelected = activePeriod?.id === p.id;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => selectPeriod(p)}
+                                className={`w-full text-left px-3.5 py-2.5 transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                                  isSelected
+                                    ? "bg-primary-50 border-l-4 border-primary-600"
+                                    : "border-l-4 border-transparent hover:bg-slate-50"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <p
+                                    className={`text-xs font-semibold truncate ${
+                                      isSelected ? "text-primary-900" : "text-slate-800"
+                                    }`}
+                                  >
+                                    {formatPayrollPeriodType(p.type)}
+                                  </p>
+                                  {p.payment_date && (
+                                    <p className="text-[10px] text-slate-500 mt-0.5 font-mono">
+                                      Pgto: {p.payment_date.slice(0, 10).split('-').reverse().join('/')}
+                                    </p>
+                                  )}
+                                </div>
+                                {getPeriodStatusBadge(p)}
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
-                  </button>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
         </div>
 
         {/* Workspace do Processamento */}
-        <div className="col-span-1 md:col-span-3">
+        <div className="lg:col-span-8 xl:col-span-9 min-w-0">
           {activePeriod ? (
             <div className="space-y-6">
               {/* Esteira de Processamento em 4 Etapas Visíveis (Enterprise Stepper - FEAT-UX-01) */}
               <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                   {/* Etapa 1 */}
                   <div className={`flex items-center gap-3 p-3 rounded-lg border transition-all ${
                     ['DRAFT', 'REOPENED'].includes(activePeriod.status)
@@ -1388,8 +1644,29 @@ export default function () {
               </div>
             </div>
           ) : (
-            <div className="h-full flex items-center justify-center text-slate-400">
-              Selecione uma competência ao lado.
+            <div className="bg-white border border-slate-200 rounded-xl p-12 text-center shadow-sm space-y-4">
+              <div className="w-14 h-14 rounded-xl bg-primary-50 text-primary-600 flex items-center justify-center mx-auto border border-primary-100">
+                <Calendar size={28} />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {periods.length === 0
+                    ? "Nenhuma competência de folha aberta"
+                    : "Selecione uma competência ao lado"}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+                  {periods.length === 0
+                    ? "Abra a competência desejada (por exemplo, Novembro/2026 com pagamento no 5º dia útil de Dezembro) para calcular e conferir os holerites."
+                    : "Escolha um mês e tipo de folha na coluna de competências para acompanhar o cálculo, auditoria e fechamento."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openNewPeriodWithType("MONTHLY")}
+                className="bg-primary-600 hover:bg-primary-700 text-white font-semibold px-5 py-2.5 rounded-lg text-sm shadow-sm transition-colors cursor-pointer"
+              >
+                + Nova Competência
+              </button>
             </div>
           )}
         </div>
