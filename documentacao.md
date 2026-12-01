@@ -1636,4 +1636,4 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - `Banco de Perguntas` (`/dho/perguntas`)
   - `Resultados & 9-Box` (`/dho/resultados` — restrito a `view_dho_results`)
   - `Clima, PDI & Kudos` (`/dho/clima-pdi`)
-- **Rotas & Sincronia (`routes/index.tsx`, `DhoHub.tsx`)**: Rotas dedicadas registradas com `RequirePermission` usando a prop canônica `permission`, mantendo compatibilidade retroativa com `/dho`, `/dho?tab=...` e `/organograma`, e sincronizando a troca de abas da `ScrollableTabs` mobile com o item ativo na sidebar.
+- **Rotas & Telas Dedicadas (`routes/index.tsx`, `DhoHub.tsx`)**: Rotas dedicadas registradas com `RequirePermission` usando a prop canônica `permission`, removendo a barra de abas duplicada no topo e renderizando cabeçalho contextualizado + conteúdo direto de cada submenu, mantendo compatibilidade retroativa com `/dho`, `/dho?tab=...` e `/organograma`.

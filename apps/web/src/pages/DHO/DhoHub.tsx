@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import React from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   GitFork,
   RefreshCw,
@@ -8,7 +8,6 @@ import {
   HeartHandshake,
   Lock,
 } from 'lucide-react';
-import { ScrollableTabs, ScrollableTabItem } from '../../components/ui/ScrollableTabs';
 import { useAuth } from '../../contexts/AuthContext';
 import { OrgChartView } from './OrgChart/OrgChartView';
 import { QuestionBankView } from './Questions/QuestionBankView';
@@ -22,73 +21,84 @@ interface DhoHubProps {
   defaultTab?: DhoTabKey;
 }
 
+const SECTION_META: Record<
+  DhoTabKey,
+  {
+    title: string;
+    subtitle: string;
+    icon: React.ComponentType<{ className?: string }>;
+    showConfidentialBadge?: boolean;
+  }
+> = {
+  organograma: {
+    title: 'Organograma Vivo',
+    subtitle: 'Hierarquia corporativa interativa, unidades organizacionais e liderança compartilhada.',
+    icon: GitFork,
+  },
+  ciclos: {
+    title: 'Ciclos 360º',
+    subtitle: 'Crie, configure e acompanhe a adesão de ciclos de avaliação 90º, 180º e 360º em tempo real.',
+    icon: RefreshCw,
+  },
+  perguntas: {
+    title: 'Banco de Perguntas',
+    subtitle: 'Biblioteca de competências, critérios comportamentais e metas por pilar de avaliação.',
+    icon: ClipboardList,
+  },
+  resultados: {
+    title: 'Resultados & 9-Box',
+    subtitle: 'Matriz 9-Box interativa, Radar 360º, Blind Spots, Mapa de Calor e Relatório Executivo confidencial.',
+    icon: BarChart3,
+    showConfidentialBadge: true,
+  },
+  'clima-pdi': {
+    title: 'Clima, PDI & Kudos',
+    subtitle: 'Termômetro semanal de clima anônimo, Planos de Desenvolvimento Individual e mural de reconhecimentos.',
+    icon: HeartHandshake,
+  },
+};
+
 export default function DhoHub({ defaultTab = 'organograma' }: DhoHubProps) {
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const { hasPermission, isSystemAdmin } = useAuth();
 
   const canManageDho = isSystemAdmin || hasPermission('manage_dho');
   const canViewResults = isSystemAdmin || hasPermission('view_dho_results');
 
-  const tabs: ScrollableTabItem[] = useMemo(() => {
-    const items: ScrollableTabItem[] = [
-      { id: 'organograma', label: 'Organograma Vivo', icon: GitFork },
-    ];
-    if (canManageDho || canViewResults) {
-      items.push(
-        { id: 'ciclos', label: 'Ciclos 360º', icon: RefreshCw },
-        { id: 'perguntas', label: 'Banco de Perguntas', icon: ClipboardList }
-      );
-    }
-    if (canViewResults) {
-      items.push({ id: 'resultados', label: 'Resultados & 9-Box (RH)', icon: BarChart3 });
-    }
-    if (canManageDho || canViewResults) {
-      items.push({ id: 'clima-pdi', label: 'Clima, PDI & Kudos', icon: HeartHandshake });
-    }
-    return items;
-  }, [canManageDho, canViewResults]);
-
   const queryTab = searchParams.get('tab') as DhoTabKey | null;
-  const requestedTab: DhoTabKey = queryTab || defaultTab;
-  const currentTab: DhoTabKey = tabs.some((t) => t.id === requestedTab)
-    ? requestedTab
-    : 'organograma';
+  const requestedTab: DhoTabKey =
+    queryTab && queryTab in SECTION_META ? queryTab : defaultTab;
 
-  const setTab = (tab: string) => {
-    navigate(`/dho/${tab}`);
+  const isAllowed = (tab: DhoTabKey): boolean => {
+    if (tab === 'organograma') return true;
+    if (tab === 'resultados') return canViewResults;
+    return canManageDho || canViewResults;
   };
+
+  const currentTab: DhoTabKey = isAllowed(requestedTab) ? requestedTab : 'organograma';
+  const meta = SECTION_META[currentTab];
+  const HeaderIcon = meta.icon;
 
   return (
     <div className="space-y-6 min-w-0 max-w-full">
-      {/* Header do Módulo DHO */}
+      {/* Header Contextualizado da Tela DHO */}
       <div className="border-b border-slate-200 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900 font-display flex items-center gap-2.5">
-            <GitFork className="text-primary-600 h-6 w-6 sm:h-7 sm:w-7 shrink-0" />
-            <span>DHO — Gente, Gestão & Organograma</span>
+            <HeaderIcon className="text-primary-600 h-6 w-6 sm:h-7 sm:w-7 shrink-0" />
+            <span>{meta.title}</span>
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Organograma Vivo com Liderança Compartilhada, Avaliação 360º confidencial, Matriz 9-Box e Desenvolvimento Humano.
-          </p>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">{meta.subtitle}</p>
         </div>
-        {canViewResults && (
+        {meta.showConfidentialBadge && canViewResults && (
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 self-start sm:self-center shrink-0">
             <Lock size={12} /> Acesso Sigiloso RH Ativo
           </span>
         )}
       </div>
 
-      {/* Barra de Abas Rolável (Celular / Tablet / Desktop) */}
-      <ScrollableTabs
-        tabs={tabs}
-        activeTab={currentTab}
-        onChange={setTab}
-        ariaLabel="Abas do módulo DHO"
-      />
-
-      {/* Conteúdo da Aba Ativa */}
-      <div className="pt-1 min-w-0">
+      {/* Conteúdo Direto do Submenu Selecionado */}
+      <div className="min-w-0">
         {currentTab === 'organograma' && <OrgChartView />}
         {currentTab === 'ciclos' && <CyclesManagementView />}
         {currentTab === 'perguntas' && <QuestionBankView />}
