@@ -1776,3 +1776,11 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
 - **Frontend (`DashboardLayout.tsx`, `routes/index.tsx`, `RolesAndProfilesTab.tsx`, `EditUserModal.tsx`, `CreateUserModal.tsx`, `userManagementService.ts`)**:
   - Menus laterais e `RequirePermission` alinhados a todas as permissões granulares de cada hub (ex.: `manage_vacations` destrava `/folha`, `manage_users` destrava `/configuracoes`, `view_sst` destrava `/integracoes`).
   - `RolesAndProfilesTab.tsx` carrega `/api/v1/auth/roles`, `/api/v1/auth/permissions/catalog` (mapeando `category` → `module` em PT-BR) e `/api/v1/auth/roles/:id/permissions`, corrigindo leitura do payload JSON e suporte integral a perfis personalizados.
+
+
+---
+
+### 47.12 Layout Compacto e Escalável do Processamento de Folha para Notebook e Tablet (`Calculations.tsx` — 02/12/2026)
+
+- **Stepper & Toolbar Compactos**: Stepper de 4 etapas reduzido para faixa horizontal slim em 1 linha, remoção do texto genérico longo no cabeçalho da competência e padronização de todos os botões de ação em altura compacta `h-8 text-xs` (`Reprocessar`, `What-If`, `Pré-Folha`, `Comparativo`, `Guias & Obrigações`, `Enviar p/ Conferência`, `Excluir`), cabendo em 1 linha no notebook e no máximo 2 linhas enxutas no tablet.
+- **KPIs Compactos & Busca Instantânea de Holerites**: Cards KPI mais baixos (`px-3.5 py-2.5`) e adição de filtro de busca rápida por nome do colaborador diretamente no cabeçalho de `Holerites Gerados`, antecipando a visualização da folha já na primeira dobra da tela mesmo em empresas com grande volume de funcionários.

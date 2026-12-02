@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   TrendingUp,
   SlidersHorizontal,
+  Search,
 } from "lucide-react";
 import { supabase, apiClient } from "../../lib/apiClient";
 import { useCompany } from "../../contexts/CompanyContext";
@@ -145,6 +146,7 @@ export default function () {
   const [filterMonth, setFilterMonth] = useState<string>("ALL");
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
   const [expandedMonthKeys, setExpandedMonthKeys] = useState<Record<string, boolean>>({});
+  const [payslipSearch, setPayslipSearch] = useState<string>("");
 
   // Auditoria de Pré-folha
   const [showAuditModal, setShowAuditModal] = useState(false);
@@ -682,6 +684,12 @@ export default function () {
     return true;
   });
 
+  const visiblePayslips = payslipSearch.trim()
+    ? filteredPayslips.filter((p) =>
+        p.employee_name.toLowerCase().includes(payslipSearch.trim().toLowerCase())
+      )
+    : filteredPayslips;
+
   // Anos disponíveis e agrupamento escalável por Mês/Ano para suportar múltiplos anos e 3+ folhas/mês
   const availableYears = Array.from(new Set(periods.map((p) => p.year))).sort((a, b) => b - a);
 
@@ -744,21 +752,21 @@ export default function () {
 
   return (
     <div className="animate-fade-up w-full max-w-full overflow-x-hidden">
-      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-6 gap-4">
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-4 gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 font-display flex items-center gap-2.5">
-            <Play className="text-primary-600 fill-primary-600 shrink-0" size={22} />
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 font-display flex items-center gap-2">
+            <Play className="text-primary-600 fill-primary-600 shrink-0" size={20} />
             Processamento de Folha
           </h1>
-          <p className="text-sm text-slate-500 mt-1">
+          <p className="text-xs text-slate-500 mt-0.5">
             Acione o motor de regras e calcule os holerites da competência selecionada.
           </p>
         </div>
-        <div className="flex gap-2 flex-wrap items-center">
+        <div className="flex gap-1.5 flex-wrap items-center">
           <button
             type="button"
             onClick={() => openNewPeriodWithType("MONTHLY")}
-            className="bg-primary-600 hover:bg-primary-700 text-white flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+            className="bg-primary-600 hover:bg-primary-700 text-white flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Abrir Nova Competência"
           >
             + Nova Competência
@@ -766,7 +774,7 @@ export default function () {
           <button
             type="button"
             onClick={() => openNewPeriodWithType("ADVANCE")}
-            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar Competência de Adiantamento (Dia 15/20)"
           >
             + Adiantamento
@@ -774,7 +782,7 @@ export default function () {
           <button
             type="button"
             onClick={() => openNewPeriodWithType("THIRTEENTH_1")}
-            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar 1ª Parcela do 13º Salário (até 30/Nov)"
           >
             + 13º (1ª Parc)
@@ -782,7 +790,7 @@ export default function () {
           <button
             type="button"
             onClick={() => openNewPeriodWithType("THIRTEENTH_2")}
-            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar 2ª Parcela do 13º Salário (até 20/Dez)"
           >
             + 13º (2ª Parc)
@@ -790,7 +798,7 @@ export default function () {
           <button
             type="button"
             onClick={() => openNewPeriodWithType("THIRTEENTH_SINGLE")}
-            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar Parcela Única do 13º Salário (até 30/Nov - Lei 4.749/65)"
           >
             + 13º (Parc. Única)
@@ -798,7 +806,7 @@ export default function () {
           <button
             type="button"
             onClick={() => setShowComplementModal(true)}
-            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+            className="bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             title="Gerar Folha Complementar"
           >
             + Complementar
@@ -806,7 +814,7 @@ export default function () {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Competências Sidebar (Escalável por Ano / Mês / Status com Accordions) */}
         <div className="lg:col-span-4 xl:col-span-3 min-w-0">
           <div className="panel p-0 overflow-hidden bg-white border border-slate-200 rounded-xl shadow-sm">
@@ -992,289 +1000,273 @@ export default function () {
         {/* Workspace do Processamento */}
         <div className="lg:col-span-8 xl:col-span-9 min-w-0">
           {activePeriod ? (
-            <div className="space-y-6">
-              {/* Esteira de Processamento em 4 Etapas Visíveis (Enterprise Stepper - FEAT-UX-01) */}
-              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+            <div className="space-y-3.5">
+              {/* Esteira Compacta em 4 Etapas (1 linha enxuta em notebook e tablet) */}
+              <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 shadow-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {/* Etapa 1 */}
-                  <div className={`flex items-center gap-3 p-3 rounded-lg border transition-all ${
+                  <div className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border transition-all ${
                     ['DRAFT', 'REOPENED'].includes(activePeriod.status)
-                      ? 'bg-primary-50 border-primary-300 text-primary-900 shadow-sm'
+                      ? 'bg-primary-50 border-primary-300 text-primary-900'
                       : 'bg-slate-50 border-slate-200 text-slate-700'
                   }`}>
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${
+                    <div className={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${
                       ['DRAFT', 'REOPENED'].includes(activePeriod.status)
                         ? 'bg-primary-600 text-white'
                         : 'bg-emerald-600 text-white'
                     }`}>
-                      {['DRAFT', 'REOPENED'].includes(activePeriod.status) ? '1' : <CheckCircle2 size={16} />}
+                      {['DRAFT', 'REOPENED'].includes(activePeriod.status) ? '1' : <CheckCircle2 size={12} />}
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Etapa 1</p>
-                      <p className="text-xs font-bold truncate">Parâmetros & Escopo</p>
-                    </div>
+                    <span className="text-xs font-semibold truncate">1. Parâmetros</span>
                   </div>
 
                   {/* Etapa 2 */}
                   <button
+                    type="button"
                     onClick={() => setShowAuditModal(true)}
-                    className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-slate-700 hover:text-indigo-900 transition-all text-left"
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-slate-700 hover:text-indigo-900 transition-all text-left cursor-pointer"
                     title="Varredura de consistência pré-cálculo"
                   >
-                    <div className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-sm shrink-0">
-                      <ShieldCheck size={16} />
+                    <div className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                      <ShieldCheck size={12} />
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-500">Etapa 2</p>
-                      <p className="text-xs font-bold truncate">Checklist Pré-Cálculo</p>
-                    </div>
+                    <span className="text-xs font-semibold truncate">2. Pré-Cálculo</span>
                   </button>
 
                   {/* Etapa 3 */}
-                  <div className={`flex items-center gap-3 p-3 rounded-lg border transition-all ${
+                  <div className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border transition-all ${
                     processing || activePeriod.status === 'CALCULATING'
                       ? 'bg-amber-50 border-amber-300 text-amber-900 animate-pulse'
-                      : activePeriod.processing_date
-                      ? 'bg-slate-50 border-slate-200 text-slate-700'
-                      : 'bg-slate-50 border-slate-200 text-slate-500'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
                   }`}>
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${
+                    <div className={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${
                       processing
                         ? 'bg-amber-500 text-white'
                         : activePeriod.processing_date
                         ? 'bg-emerald-600 text-white'
                         : 'bg-slate-200 text-slate-600'
                     }`}>
-                      {processing ? <Loader2 size={16} className="animate-spin" /> : activePeriod.processing_date ? <CheckCircle2 size={16} /> : '3'}
+                      {processing ? <Loader2 size={12} className="animate-spin" /> : activePeriod.processing_date ? <CheckCircle2 size={12} /> : '3'}
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Etapa 3</p>
-                      <p className="text-xs font-bold truncate">Motor de Cálculo</p>
-                    </div>
+                    <span className="text-xs font-semibold truncate">3. Motor</span>
                   </div>
 
                   {/* Etapa 4 */}
-                  <div className={`flex items-center gap-3 p-3 rounded-lg border transition-all ${
+                  <div className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border transition-all ${
                     activePeriod.status === 'CLOSED'
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
                       : activePeriod.status === 'CONFERENCE' || activePeriod.status === 'CALCULATED'
                       ? 'bg-primary-50 border-primary-300 text-primary-900'
                       : 'bg-slate-50 border-slate-200 text-slate-400'
                   }`}>
-                    <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${
+                    <div className={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 ${
                       activePeriod.status === 'CLOSED'
                         ? 'bg-emerald-600 text-white'
                         : activePeriod.status === 'CONFERENCE' || activePeriod.status === 'CALCULATED'
                         ? 'bg-primary-600 text-white'
                         : 'bg-slate-200 text-slate-500'
                     }`}>
-                      {activePeriod.status === 'CLOSED' ? <CheckCircle2 size={16} /> : '4'}
+                      {activePeriod.status === 'CLOSED' ? <CheckCircle2 size={12} /> : '4'}
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Etapa 4</p>
-                      <p className="text-xs font-bold truncate">
-                        {activePeriod.status === 'CLOSED' ? 'Folha Fechada' : 'Conferência & Fechamento'}
-                      </p>
-                    </div>
+                    <span className="text-xs font-semibold truncate">
+                      {activePeriod.status === 'CLOSED' ? '4. Fechada' : '4. Conferência'}
+                    </span>
                   </div>
                 </div>
               </div>
 
-              {/* Card de Ação */}
-              <div className="panel p-6 bg-white border-l-4 border-l-primary-600 shadow-lg relative overflow-hidden">
-                {/* Decoração Visual */}
-                <div className="absolute top-0 right-0 p-8 opacity-5">
-                  <Play size={120} />
-                </div>
-
-                <div className="relative z-10">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-1">
-                    <h2 className="text-2xl font-bold font-display text-slate-900">
-                      Folha de {getMonthName(activePeriod.month)}{" "}
-                      {activePeriod.year}
-                    </h2>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
-                        IRRF: {activePeriod.irrf_regime === 'COMPETENCE' ? 'Competência' : 'Regime de Caixa'}
+              {/* Card de Ação Compacto e Responsivo */}
+              <div className="panel p-4 bg-white border-l-4 border-l-primary-600 shadow-sm">
+                <div className="space-y-3">
+                  {/* Linha 1: Título + Status + Metadados */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap min-w-0">
+                      <h2 className="text-lg font-bold font-display text-slate-900 leading-tight">
+                        Folha de {getMonthName(activePeriod.month)} {activePeriod.year}
+                      </h2>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider
+                        ${activePeriod.status === 'DRAFT' || activePeriod.status === 'REOPENED' ? 'bg-slate-100 text-slate-600' : ''}
+                        ${activePeriod.status === 'CALCULATING' ? 'bg-amber-100 text-amber-800' : ''}
+                        ${activePeriod.status === 'CALCULATED' ? 'bg-primary-100 text-primary-700' : ''}
+                        ${activePeriod.status === 'CONFERENCE' ? 'bg-amber-100 text-amber-700' : ''}
+                        ${activePeriod.status === 'CLOSED' ? 'bg-emerald-100 text-emerald-700' : ''}
+                        ${activePeriod.status === 'CANCELED' ? 'bg-rose-100 text-rose-700' : ''}
+                      `}>
+                        {
+                          activePeriod.status === 'DRAFT' ? 'Rascunho' :
+                          activePeriod.status === 'CALCULATING' ? 'Processando...' :
+                          activePeriod.status === 'CALCULATED' ? 'Calculada' :
+                          activePeriod.status === 'CONFERENCE' ? 'Conferência' :
+                          activePeriod.status === 'CLOSED' ? 'Fechada' :
+                          activePeriod.status === 'REOPENED' ? 'Reaberta' :
+                          activePeriod.status === 'CANCELED' ? 'Cancelada' : activePeriod.status
+                        }
                       </span>
-                      <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1">
+                      {activePeriod.processing_date && !processing && (
+                        <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-md">
+                          <CheckCircle2 size={12} />
+                          {format(new Date(activePeriod.processing_date), "dd/MM 'às' HH:mm")}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-semibold px-2 py-1 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                        IRRF: {activePeriod.irrf_regime === 'COMPETENCE' ? 'Competência' : 'Caixa'}
+                      </span>
+                      <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-2 py-1">
                         <span>Pgto:</span>
                         <input
                           type="date"
                           value={(activePeriod.payment_date || '').slice(0, 10)}
                           disabled={activePeriod.status === 'CLOSED' || processing}
                           onChange={(e) => updateActivePeriodPaymentDate(e.target.value)}
-                          className="bg-transparent text-slate-900 font-mono text-xs focus:outline-none disabled:opacity-70"
+                          className="bg-transparent text-slate-900 font-mono text-[11px] focus:outline-none disabled:opacity-70"
                           title="Data efetiva de pagamento para apuração do IRRF em Regime de Caixa"
                         />
                       </label>
                     </div>
                   </div>
-                  <p className="text-slate-500 mb-6 max-w-xl">
-                    O motor de folha irá varrer todos os colaboradores ativos,
-                    ler as regras e incidências das rubricas e processar os
-                    holerites individualmente.
-                  </p>
 
-                  <div className="flex gap-4 items-center flex-wrap">
-                    {/* DRAFT ou REOPENED -> Permite Rodar Motor */}
+                  {/* Linha 2: Toolbar Compacta de Ações (1 linha no notebook, máx. 2 enxutas no tablet) */}
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                    {/* DRAFT, REOPENED ou CALCULATED -> Rodar Motor / Reprocessar */}
                     {['DRAFT', 'REOPENED', 'CALCULATED'].includes(activePeriod.status) && (
                       <button
+                        type="button"
                         onClick={processPayroll}
                         disabled={processing}
-                        className="flex items-center gap-2 bg-slate-900 text-white px-6 py-2.5 rounded-lg font-bold shadow-md hover:bg-slate-800 transition-colors disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 h-8 px-3 bg-slate-900 text-white rounded-lg text-xs font-bold shadow-xs hover:bg-slate-800 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                       >
                         {processing ? (
-                          <Loader2 className="animate-spin" size={18} />
+                          <Loader2 className="animate-spin" size={14} />
                         ) : (
-                          <Play size={18} className="fill-current" />
+                          <Play size={13} className="fill-current" />
                         )}
                         {activePeriod.status === 'CALCULATED' ? "Reprocessar" : "Rodar Motor"}
                       </button>
                     )}
 
-                    {/* Botão Simulador What-If em Lote (FOLHA-01) */}
+                    {/* Simulador What-If */}
                     <button
+                      type="button"
                       onClick={() => setShowWhatIfModal(true)}
                       disabled={processing}
-                      className="flex items-center gap-2 bg-white text-slate-800 border border-slate-300 px-5 py-2.5 rounded-lg font-bold shadow-sm hover:bg-slate-50 transition-colors disabled:opacity-50"
-                      title="Simular reajustes e cenários sem alterar os holerites oficiais"
+                      className="inline-flex items-center gap-1.5 h-8 px-2.5 bg-white text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold hover:bg-slate-50 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                      title="Simular reajustes e cenários (What-If) sem alterar os holerites oficiais"
                     >
-                      <SlidersHorizontal size={18} className="text-slate-700" />
-                      Simular Cenário (What-If)
+                      <SlidersHorizontal size={14} className="text-slate-600" />
+                      What-If
                     </button>
 
-                    {/* Botão de Pré-Folha & Críticas (quando calculada, em conferência, fechada ou reaberta) */}
+                    {/* Ferramentas de Conferência & Obrigações */}
                     {activePeriod && (activePeriod.status === 'CALCULATED' || activePeriod.status === 'CONFERENCE' || activePeriod.status === 'CLOSED' || activePeriod.status === 'REOPENED') && (
                       <>
                         <button
+                          type="button"
                           onClick={() => setShowAuditModal(true)}
                           disabled={processing}
-                          className="flex items-center gap-2 bg-indigo-50 text-indigo-700 border border-indigo-200 px-5 py-2.5 rounded-lg font-bold shadow-sm hover:bg-indigo-100 transition-colors disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 h-8 px-2.5 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-semibold hover:bg-indigo-100 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                           title="Abrir painel de críticas e auditoria da pré-folha"
                         >
-                          <ShieldCheck size={18} className="text-indigo-600" />
-                          Pré-Folha & Críticas
+                          <ShieldCheck size={14} className="text-indigo-600" />
+                          Pré-Folha
                         </button>
                         <button
+                          type="button"
                           onClick={() => setShowComparisonModal(true)}
                           disabled={processing}
-                          className="flex items-center gap-2 bg-slate-100 text-slate-800 border border-slate-300 px-5 py-2.5 rounded-lg font-bold shadow-sm hover:bg-slate-200 transition-colors disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 h-8 px-2.5 bg-slate-50 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold hover:bg-slate-100 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                           title="Comparativo mês a mês por colaborador e centro de custo"
                         >
-                          <TrendingUp size={18} className="text-slate-700" />
-                          Comparativo Mês a Mês
+                          <TrendingUp size={14} className="text-slate-600" />
+                          Comparativo
                         </button>
                         <button
+                          type="button"
                           onClick={() => setShowObligationsModal(true)}
                           disabled={processing}
-                          className="flex items-center gap-2 bg-indigo-50 text-indigo-800 border border-indigo-200 px-5 py-2.5 rounded-lg font-bold shadow-sm hover:bg-indigo-100 transition-colors disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 h-8 px-2.5 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-lg text-xs font-semibold hover:bg-indigo-100 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                           title="Guias tributárias (INSS/FGTS/IRRF), provisões trabalhistas, resumo contábil e remessa CNAB 240"
                         >
-                          <FileText size={18} className="text-indigo-600" />
+                          <FileText size={14} className="text-indigo-600" />
                           Guias & Obrigações
                         </button>
                       </>
                     )}
 
-                    {/* CALCULATED -> Permite enviar para Conferência */}
+                    {/* Transições de Status */}
                     {activePeriod.status === 'CALCULATED' && (
                       <button
+                        type="button"
                         onClick={async () => changePeriodStatus('CONFERENCE', 'Enviar para Conferência')}
                         disabled={processing}
-                        className="flex items-center gap-2 bg-amber-100 text-amber-700 border border-amber-200 px-6 py-2.5 rounded-lg font-bold shadow-sm hover:bg-amber-200 transition-colors disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 h-8 px-3 bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold hover:bg-amber-200 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                       >
-                        Enviar para Conferência
+                        Enviar p/ Conferência
                       </button>
                     )}
 
-                    {/* CONFERENCE -> Permite Fechar ou Voltar */}
                     {activePeriod.status === 'CONFERENCE' && (
                       <>
                         <button
+                          type="button"
                           onClick={() => setShowClosureModal(true)}
                           disabled={processing}
-                          className="flex items-center gap-2 bg-emerald-600 text-white px-6 py-2.5 rounded-lg font-bold shadow-md hover:bg-emerald-700 transition-colors disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 h-8 px-3 bg-emerald-600 text-white rounded-lg text-xs font-bold shadow-xs hover:bg-emerald-700 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                         >
-                          <CheckCircle2 size={18} />
-                          Aprovar e Fechar Folha
+                          <CheckCircle2 size={14} />
+                          Aprovar e Fechar
                         </button>
                         <button
+                          type="button"
                           onClick={async () => changePeriodStatus('CALCULATED', 'Voltar para Cálculo')}
                           disabled={processing}
-                          className="flex items-center gap-2 bg-white text-slate-700 border border-slate-200 px-6 py-2.5 rounded-lg font-bold shadow-sm hover:bg-slate-50 transition-colors disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 h-8 px-2.5 bg-white text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold hover:bg-slate-50 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                         >
                           Voltar p/ Cálculo
                         </button>
                       </>
                     )}
 
-                    {/* CLOSED -> Permite Reabrir */}
                     {activePeriod.status === 'CLOSED' && (
                       <button
+                        type="button"
                         onClick={() => setShowReopenModal(true)}
                         disabled={processing}
-                        className="flex items-center gap-2 bg-rose-100 text-rose-700 border border-rose-200 px-6 py-2.5 rounded-lg font-bold shadow-sm hover:bg-rose-200 transition-colors disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 h-8 px-3 bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold hover:bg-rose-200 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
                       >
-                        <AlertCircle size={18} />
-                        Reabrir Folha (Auditoria)
+                        <AlertCircle size={14} />
+                        Reabrir Folha
                       </button>
                     )}
 
-                    {/* Excluir Periodo (Apenas não fechado) */}
+                    {/* Excluir Competência */}
                     {activePeriod.status !== 'CLOSED' && (
                       <button
+                        type="button"
                         onClick={deletePeriod}
                         disabled={processing}
-                        className="flex items-center gap-2 bg-rose-50 text-rose-600 border border-rose-200 px-6 py-2.5 rounded-lg font-bold shadow-sm hover:bg-rose-100 transition-colors disabled:opacity-50"
+                        className="inline-flex items-center gap-1 h-8 px-2.5 bg-rose-50 text-rose-600 border border-rose-200 rounded-lg text-xs font-semibold hover:bg-rose-100 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer sm:ml-auto"
+                        title="Excluir esta competência"
                       >
-                        <Trash2 size={18} />
+                        <Trash2 size={13} />
                         Excluir
                       </button>
-                    )}
-
-                    {/* Mostrar Status Atual como Badge */}
-                    <span className={`text-xs font-bold px-3 py-1.5 rounded-lg uppercase tracking-widest ml-auto
-                      ${activePeriod.status === 'DRAFT' || activePeriod.status === 'REOPENED' ? 'bg-slate-100 text-slate-600' : ''}
-                      ${activePeriod.status === 'CALCULATING' ? 'bg-amber-100 text-amber-800' : ''}
-                      ${activePeriod.status === 'CALCULATED' ? 'bg-primary-100 text-primary-700' : ''}
-                      ${activePeriod.status === 'CONFERENCE' ? 'bg-amber-100 text-amber-700' : ''}
-                      ${activePeriod.status === 'CLOSED' ? 'bg-emerald-100 text-emerald-700' : ''}
-                      ${activePeriod.status === 'CANCELED' ? 'bg-rose-100 text-rose-700' : ''}
-                    `}>
-                      STATUS: {
-                        activePeriod.status === 'DRAFT' ? 'Rascunho' :
-                        activePeriod.status === 'CALCULATING' ? 'Processando...' :
-                        activePeriod.status === 'CALCULATED' ? 'Calculada' : 
-                        activePeriod.status === 'CONFERENCE' ? 'Conferência' : 
-                        activePeriod.status === 'CLOSED' ? 'Fechada' : 
-                        activePeriod.status === 'REOPENED' ? 'Reaberta' : 
-                        activePeriod.status === 'CANCELED' ? 'Cancelada' : activePeriod.status
-                      }
-                    </span>
-
-                    {activePeriod.processing_date && !processing && (
-                      <span className="text-sm font-bold text-emerald-600 flex items-center gap-2 bg-emerald-50 px-3 py-1.5 rounded-lg">
-                        <CheckCircle2 size={16} /> Processado em{" "}
-                        {format(
-                          new Date(activePeriod.processing_date),
-                          "dd/MM 'às' HH:mm",
-                        )}
-                      </span>
                     )}
                   </div>
 
                   {/* Barra de Progresso em Tempo Real (Lotes de 50 contratos - FOLHA-01) */}
                   {batchProgress && (
-                    <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2">
+                    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-1.5">
                       <div className="flex justify-between items-center text-xs font-semibold text-slate-700">
                         <span className="flex items-center gap-2">
-                          <Loader2 size={14} className="animate-spin text-slate-700" />
+                          <Loader2 size={13} className="animate-spin text-slate-700" />
                           Processando lote: {batchProgress.processed} / {batchProgress.total} contratos
                         </span>
                         <span>{batchProgress.pct}%</span>
                       </div>
-                      <div className="h-2.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                      <div className="h-2 w-full rounded-full bg-slate-200 overflow-hidden">
                         <div
                           className="h-full bg-slate-900 transition-all duration-150"
                           style={{ width: `${batchProgress.pct}%` }}
@@ -1285,78 +1277,109 @@ export default function () {
                 </div>
               </div>
 
-              {/* Cards de Resumo Global da Folha (FEAT-UX-01) */}
+              {/* Cards de Resumo Global da Folha (Compactos) */}
               {filteredPayslips.length > 0 && (
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Total Proventos (Bruto)</p>
-                    <p className="text-xl font-bold font-mono text-slate-900 mt-1">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-xs">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600">Total Proventos (Bruto)</p>
+                    <p className="text-base sm:text-lg font-bold font-mono text-slate-900 mt-0.5">
                       {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (Number(p.total_earnings) || 0), 0))}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">{filteredPayslips.length} contratos processados</p>
+                    <p className="text-[10px] text-slate-500">{filteredPayslips.length} contrato(s)</p>
                   </div>
-                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600">Total Descontos</p>
-                    <p className="text-xl font-bold font-mono text-slate-900 mt-1">
+                  <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-xs">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-rose-600">Total Descontos</p>
+                    <p className="text-base sm:text-lg font-bold font-mono text-slate-900 mt-0.5">
                       {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (Number(p.total_deductions) || 0), 0))}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">INSS, IRRF e deduções</p>
+                    <p className="text-[10px] text-slate-500">INSS, IRRF e deduções</p>
                   </div>
-                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-primary-600">Total Líquido a Pagar</p>
-                    <p className="text-xl font-bold font-mono text-primary-700 mt-1">
+                  <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-xs">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-primary-600">Total Líquido a Pagar</p>
+                    <p className="text-base sm:text-lg font-bold font-mono text-primary-700 mt-0.5">
                       {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (Number(p.net_salary) || 0), 0))}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">Valor bancário líquido</p>
+                    <p className="text-[10px] text-slate-500">Valor bancário líquido</p>
                   </div>
-                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">FGTS a Recolher</p>
-                    <p className="text-xl font-bold font-mono text-slate-900 mt-1">
+                  <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-xs">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-600">FGTS a Recolher</p>
+                    <p className="text-base sm:text-lg font-bold font-mono text-slate-900 mt-0.5">
                       {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (Number(p.fgts_month) || 0), 0))}
                     </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">Guia FGTS Digital</p>
+                    <p className="text-[10px] text-slate-500">Guia FGTS Digital</p>
                   </div>
                 </div>
               )}
 
               {/* Lista de Holerites */}
               <div className="panel overflow-hidden">
-                <div className="bg-slate-50 border-b border-slate-200 px-6 py-4 flex justify-between items-center">
-                  <h3 className="font-bold text-slate-900 flex items-center gap-2">
-                    <FileText size={18} className="text-slate-400" /> Holerites
-                    Gerados ({filteredPayslips.length})
-                  </h3>
-                  {filteredPayslips.length > 0 && (
-                    <div className="text-sm font-bold text-slate-600">
-                      Total Líquido da Folha:{" "}
-                      <span className="text-primary-700">
-                        {formatCurrency(
-                          filteredPayslips.reduce((acc, p) => acc + (Number(p.net_salary) || 0), 0),
+                <div className="bg-slate-50 border-b border-slate-200 px-4 py-3 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <FileText size={16} className="text-slate-400 shrink-0" />
+                    <h3 className="font-bold text-sm text-slate-900">
+                      Holerites Gerados ({visiblePayslips.length}
+                      {payslipSearch.trim() ? ` de ${filteredPayslips.length}` : ""})
+                    </h3>
+                  </div>
+
+                  <div className="flex items-center gap-3 flex-wrap">
+                    {filteredPayslips.length > 0 && (
+                      <div className="relative flex-1 sm:flex-none sm:w-56">
+                        <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={payslipSearch}
+                          onChange={(e) => setPayslipSearch(e.target.value)}
+                          placeholder="Buscar colaborador..."
+                          className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+                        />
+                        {payslipSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setPayslipSearch("")}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            title="Limpar busca"
+                          >
+                            <X size={13} />
+                          </button>
                         )}
-                      </span>
-                    </div>
-                  )}
+                      </div>
+                    )}
+                    {filteredPayslips.length > 0 && (
+                      <div className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                        Líquido:{" "}
+                        <span className="text-primary-700 font-mono">
+                          {formatCurrency(
+                            filteredPayslips.reduce((acc, p) => acc + (Number(p.net_salary) || 0), 0),
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {loadingPayslips ? (
-                  <div className="p-12 text-center text-slate-400">
+                  <div className="p-10 text-center text-slate-400 text-sm">
                     <Loader2 className="animate-spin mx-auto mb-2" />{" "}
                     Carregando...
                   </div>
                 ) : filteredPayslips.length === 0 ? (
-                  <div className="p-12 text-center">
-                    <AlertCircle className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                    <h3 className="text-lg font-bold text-slate-900">
+                  <div className="p-10 text-center">
+                    <AlertCircle className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+                    <h3 className="text-base font-bold text-slate-900">
                       Nenhum holerite calculado
                     </h3>
-                    <p className="text-slate-500 mt-1">
-                      Clique no botão negro acima para rodar o motor desta
-                      competência.
+                    <p className="text-xs text-slate-500 mt-1">
+                      Clique em <strong>Rodar Motor</strong> acima para processar esta competência.
                     </p>
+                  </div>
+                ) : visiblePayslips.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    Nenhum colaborador encontrado para "<strong>{payslipSearch}</strong>".
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100">
-                    {filteredPayslips.map((p) => (
+                    {visiblePayslips.map((p) => (
                       <div key={p.id} className="group">
                         {/* Header do Holerite (Resumo) */}
                         <div
