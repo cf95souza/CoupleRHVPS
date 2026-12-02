@@ -90,6 +90,22 @@ const ALLOWED_TABLES = new Set([
   'system_operational_alerts',
 ]);
 
+const GLOBAL_TABLES_WITHOUT_TENANT = new Set([
+  'legal_versions',
+  'general_legal_parameters',
+  'inss_parameters',
+  'irrf_parameters',
+  'permissions',
+  'role_permissions',
+]);
+
+const LEGAL_PARAM_TABLES = new Set([
+  'legal_versions',
+  'general_legal_parameters',
+  'inss_parameters',
+  'irrf_parameters',
+]);
+
 const ALLOWED_RPC = new Set([
   'calculate_payroll_period',
   'close_payroll_period',
@@ -839,13 +855,31 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(500).send({ success: false, error: 'Contexto não inicializado.' });
     }
 
+    if (LEGAL_PARAM_TABLES.has(resolvedTable) && request.user?.role !== 'system_admin') {
+      const allowed = await request.withContext(async (client) => {
+        const { rows } = await client.query(
+          'SELECT public.has_permission($1::uuid, $2::text) AS ok;',
+          [request.user!.tenant_id, 'manage_legal_parameters']
+        );
+        return rows[0]?.ok === true;
+      });
+      if (!allowed) {
+        return reply.status(403).send({
+          success: false,
+          error: 'Acesso negado: perfil sem permissão manage_legal_parameters para alterar tabelas legais.',
+        });
+      }
+    }
+
     const body = request.body as Record<string, any>;
     if (!body || typeof body !== 'object') {
       return reply.status(400).send({ success: false, error: 'Corpo da requisição inválido.' });
     }
 
-    // Injeta tenant_id do contexto autenticado se a tabela pertencer a tenant
-    const dataToInsert: Record<string, any> = { ...body, tenant_id: request.user!.tenant_id };
+    // Injeta tenant_id do contexto autenticado apenas em tabelas com isolamento por tenant
+    const dataToInsert: Record<string, any> = GLOBAL_TABLES_WITHOUT_TENANT.has(resolvedTable)
+      ? { ...body }
+      : { ...body, tenant_id: request.user!.tenant_id };
 
     if ((resolvedTable === 'payslips' || resolvedTable === 'payroll_variable_events') && dataToInsert.period_id !== undefined) {
       if (!dataToInsert.payroll_period_id) dataToInsert.payroll_period_id = dataToInsert.period_id;
@@ -1000,7 +1034,11 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     const explicitConflict = rawBody?.onConflict || (request.query as any)?.onConflict;
 
     const dataToInsert: Record<string, any> = { ...body };
-    if (request.user?.tenant_id && dataToInsert.tenant_id === undefined) {
+    if (
+      !GLOBAL_TABLES_WITHOUT_TENANT.has(resolvedTable) &&
+      request.user?.tenant_id &&
+      dataToInsert.tenant_id === undefined
+    ) {
       dataToInsert.tenant_id = request.user.tenant_id;
     }
 
@@ -1137,6 +1175,22 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
 
     if (!request.withContext) {
       return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+    }
+
+    if (LEGAL_PARAM_TABLES.has(resolvedTable) && request.user?.role !== 'system_admin') {
+      const allowed = await request.withContext(async (client) => {
+        const { rows } = await client.query(
+          'SELECT public.has_permission($1::uuid, $2::text) AS ok;',
+          [request.user!.tenant_id, 'manage_legal_parameters']
+        );
+        return rows[0]?.ok === true;
+      });
+      if (!allowed) {
+        return reply.status(403).send({
+          success: false,
+          error: 'Acesso negado: perfil sem permissão manage_legal_parameters para alterar tabelas legais.',
+        });
+      }
     }
 
     const body = request.body as Record<string, any>;
@@ -1323,6 +1377,22 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
 
     if (!request.withContext) {
       return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+    }
+
+    if (LEGAL_PARAM_TABLES.has(resolvedTable) && request.user?.role !== 'system_admin') {
+      const allowed = await request.withContext(async (client) => {
+        const { rows } = await client.query(
+          'SELECT public.has_permission($1::uuid, $2::text) AS ok;',
+          [request.user!.tenant_id, 'manage_legal_parameters']
+        );
+        return rows[0]?.ok === true;
+      });
+      if (!allowed) {
+        return reply.status(403).send({
+          success: false,
+          error: 'Acesso negado: perfil sem permissão manage_legal_parameters para alterar tabelas legais.',
+        });
+      }
     }
 
     const query = request.query as Record<string, any>;

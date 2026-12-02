@@ -4,7 +4,14 @@ import { ArrowLeft, Save, Calculator, Plus, Trash2 } from 'lucide-react';
 import { supabase } from '../../../lib/apiClient';
 import { toast } from 'sonner';
 
-interface Bracket {
+interface InssBracket {
+  id?: string;
+  bracket_number: number;
+  base_limit: number;
+  aliquot: number;
+}
+
+interface IrrfBracket {
   id?: string;
   bracket_number: number;
   base_limit: number | null;
@@ -21,30 +28,30 @@ export default function LegalTablesForm() {
   const [activeTab, setActiveTab] = useState<'general' | 'inss' | 'irrf'>('general');
 
   const [formData, setFormData] = useState({
-    version_name: '',
+    code: '',
+    description: '',
     valid_from: '',
     valid_to: '',
-    source: ''
+    is_active: true,
   });
 
   const [generalParams, setGeneralParams] = useState({
     minimum_wage: 0,
+    inss_ceiling: 0,
     dependent_deduction: 0,
     simplified_discount: 0,
-    family_salary_quota: 0,
-    family_salary_limit: 0,
-    fgts_standard_aliquot: 0,
-    fgts_apprentice_aliquot: 0,
-    vt_max_discount_percentage: 0,
-    irrf_exemption_limit: 0,
-    irrf_reduction_formula_limit: 0,
-    irrf_base_reduction: 0,
+    family_salary_value: 0,
+    family_salary_ceiling: 0,
+    fgts_standard_aliquot: 8,
+    fgts_apprentice_aliquot: 2,
+    irrf_exemption_limit: 5000,
+    irrf_reduction_formula_limit: 7350,
     irrf_reduction_a: 978.62,
-    irrf_reduction_b: 0.133145
+    irrf_reduction_b: 0.133145,
   });
 
-  const [inssBrackets, setInssBrackets] = useState<Bracket[]>([]);
-  const [irrfBrackets, setIrrfBrackets] = useState<Bracket[]>([]);
+  const [inssBrackets, setInssBrackets] = useState<InssBracket[]>([]);
+  const [irrfBrackets, setIrrfBrackets] = useState<IrrfBracket[]>([]);
 
   useEffect(() => {
     if (isEditing) {
@@ -64,74 +71,88 @@ export default function LegalTablesForm() {
       if (versionError) throw versionError;
 
       setFormData({
-        version_name: versionData.version_name,
-        valid_from: versionData.valid_from,
-        valid_to: versionData.valid_to || '',
-        source: versionData.source || ''
+        code: versionData.code || versionData.version_name || '',
+        description: versionData.description || versionData.source || '',
+        valid_from: versionData.valid_from ? String(versionData.valid_from).slice(0, 10) : '',
+        valid_to: versionData.valid_to ? String(versionData.valid_to).slice(0, 10) : '',
+        is_active: versionData.is_active !== false,
       });
 
       // Parâmetros gerais
-      const { data: generalData } = await supabase
+      const { data: generalData, error: generalError } = await supabase
         .from('general_legal_parameters')
         .select('*')
-        .eq('version_id', id)
-        .single();
+        .eq('legal_version_id', id)
+        .maybeSingle();
+
+      if (generalError) throw generalError;
 
       if (generalData) {
         setGeneralParams({
-          minimum_wage: generalData.minimum_wage,
-          dependent_deduction: generalData.dependent_deduction,
-          simplified_discount: generalData.simplified_discount,
-          family_salary_quota: generalData.family_salary_quota,
-          family_salary_limit: generalData.family_salary_limit,
-          fgts_standard_aliquot: generalData.fgts_standard_aliquot,
-          fgts_apprentice_aliquot: generalData.fgts_apprentice_aliquot,
-          vt_max_discount_percentage: generalData.vt_max_discount_percentage,
-          irrf_exemption_limit: generalData.irrf_exemption_limit || 0,
-          irrf_reduction_formula_limit: generalData.irrf_reduction_formula_limit || 0,
-          irrf_base_reduction: generalData.irrf_base_reduction || 0,
-          irrf_reduction_a: generalData.irrf_reduction_a !== undefined && generalData.irrf_reduction_a !== null ? Number(generalData.irrf_reduction_a) : 978.62,
-          irrf_reduction_b: generalData.irrf_reduction_b !== undefined && generalData.irrf_reduction_b !== null ? Number(generalData.irrf_reduction_b) : 0.133145
+          minimum_wage: Number(generalData.minimum_wage) || 0,
+          inss_ceiling: Number(generalData.inss_ceiling) || 0,
+          dependent_deduction: Number(generalData.dependent_deduction) || 0,
+          simplified_discount: Number(generalData.simplified_discount) || 0,
+          family_salary_value: Number(generalData.family_salary_value ?? generalData.family_salary_quota) || 0,
+          family_salary_ceiling: Number(generalData.family_salary_ceiling ?? generalData.family_salary_limit) || 0,
+          fgts_standard_aliquot: Number(generalData.fgts_standard_aliquot) || 8,
+          fgts_apprentice_aliquot: Number(generalData.fgts_apprentice_aliquot) || 2,
+          irrf_exemption_limit: Number(generalData.irrf_exemption_limit) || 0,
+          irrf_reduction_formula_limit: Number(generalData.irrf_reduction_formula_limit) || 0,
+          irrf_reduction_a:
+            generalData.irrf_reduction_a !== undefined && generalData.irrf_reduction_a !== null
+              ? Number(generalData.irrf_reduction_a)
+              : 978.62,
+          irrf_reduction_b:
+            generalData.irrf_reduction_b !== undefined && generalData.irrf_reduction_b !== null
+              ? Number(generalData.irrf_reduction_b)
+              : 0.133145,
         });
       }
 
       // Faixas INSS
-      const { data: inssData } = await supabase
+      const { data: inssData, error: inssError } = await supabase
         .from('inss_parameters')
         .select('*')
-        .eq('version_id', id)
+        .eq('legal_version_id', id)
         .order('bracket_number');
 
+      if (inssError) throw inssError;
+
       if (inssData && inssData.length > 0) {
-        setInssBrackets(inssData.map(b => ({
-          id: b.id,
-          bracket_number: b.bracket_number,
-          base_limit: b.base_limit,
-          aliquot: b.aliquot,
-          deduction: b.deduction
-        })));
+        setInssBrackets(
+          inssData.map((b: any) => ({
+            id: b.id,
+            bracket_number: Number(b.bracket_number),
+            base_limit: Number(b.base_limit) || 0,
+            aliquot: Number(b.aliquot) || 0,
+          }))
+        );
       }
 
       // Faixas IRRF
-      const { data: irrfData } = await supabase
+      const { data: irrfData, error: irrfError } = await supabase
         .from('irrf_parameters')
         .select('*')
-        .eq('version_id', id)
+        .eq('legal_version_id', id)
         .order('bracket_number');
 
-      if (irrfData && irrfData.length > 0) {
-        setIrrfBrackets(irrfData.map(b => ({
-          id: b.id,
-          bracket_number: b.bracket_number,
-          base_limit: b.base_limit,
-          aliquot: b.aliquot,
-          deduction: b.deduction
-        })));
-      }
+      if (irrfError) throw irrfError;
 
+      if (irrfData && irrfData.length > 0) {
+        setIrrfBrackets(
+          irrfData.map((b: any) => ({
+            id: b.id,
+            bracket_number: Number(b.bracket_number),
+            base_limit: b.base_limit !== null && b.base_limit !== undefined ? Number(b.base_limit) : null,
+            aliquot: Number(b.aliquot) || 0,
+            deduction: Number(b.deduction) || 0,
+          }))
+        );
+      }
     } catch (error) {
       console.error('Error fetching data:', error);
-      toast.error('Erro ao buscar versão');
+      toast.error('Erro ao buscar versão legal');
       navigate('/configuracoes/tabelas-legais');
     } finally {
       setLoading(false);
@@ -139,45 +160,50 @@ export default function LegalTablesForm() {
   }
 
   function addInssBracket() {
-    setInssBrackets(prev => [
+    setInssBrackets((prev) => [
       ...prev,
-      { bracket_number: prev.length + 1, base_limit: 0, aliquot: 0, deduction: 0 }
+      { bracket_number: prev.length + 1, base_limit: 0, aliquot: 0 },
     ]);
   }
 
   function removeInssBracket(index: number) {
-    setInssBrackets(prev => prev.filter((_, i) => i !== index).map((b, i) => ({ ...b, bracket_number: i + 1 })));
+    setInssBrackets((prev) =>
+      prev.filter((_, i) => i !== index).map((b, i) => ({ ...b, bracket_number: i + 1 }))
+    );
   }
 
-  function updateInssBracket(index: number, field: keyof Bracket, value: string) {
-    setInssBrackets(prev => prev.map((b, i) => {
-      if (i !== index) return b;
-      if (field === 'base_limit') {
-        return { ...b, [field]: value === '' ? null : parseFloat(value) };
-      }
-      return { ...b, [field]: parseFloat(value) || 0 };
-    }));
+  function updateInssBracket(index: number, field: keyof InssBracket, value: string) {
+    setInssBrackets((prev) =>
+      prev.map((b, i) => {
+        if (i !== index) return b;
+        return { ...b, [field]: parseFloat(value) || 0 };
+      })
+    );
   }
 
   function addIrrfBracket() {
-    setIrrfBrackets(prev => [
+    setIrrfBrackets((prev) => [
       ...prev,
-      { bracket_number: prev.length + 1, base_limit: null, aliquot: 0, deduction: 0 }
+      { bracket_number: prev.length + 1, base_limit: null, aliquot: 0, deduction: 0 },
     ]);
   }
 
   function removeIrrfBracket(index: number) {
-    setIrrfBrackets(prev => prev.filter((_, i) => i !== index).map((b, i) => ({ ...b, bracket_number: i + 1 })));
+    setIrrfBrackets((prev) =>
+      prev.filter((_, i) => i !== index).map((b, i) => ({ ...b, bracket_number: i + 1 }))
+    );
   }
 
-  function updateIrrfBracket(index: number, field: keyof Bracket, value: string) {
-    setIrrfBrackets(prev => prev.map((b, i) => {
-      if (i !== index) return b;
-      if (field === 'base_limit') {
-        return { ...b, [field]: value === '' ? null : parseFloat(value) };
-      }
-      return { ...b, [field]: parseFloat(value) || 0 };
-    }));
+  function updateIrrfBracket(index: number, field: keyof IrrfBracket, value: string) {
+    setIrrfBrackets((prev) =>
+      prev.map((b, i) => {
+        if (i !== index) return b;
+        if (field === 'base_limit') {
+          return { ...b, [field]: value === '' ? null : parseFloat(value) };
+        }
+        return { ...b, [field]: parseFloat(value) || 0 };
+      })
+    );
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -187,77 +213,119 @@ export default function LegalTablesForm() {
     try {
       let versionId = id;
 
-      const payload = {
-        version_name: formData.version_name,
+      const versionPayload = {
+        code: formData.code.trim(),
+        description: formData.description.trim() || formData.code.trim(),
         valid_from: formData.valid_from,
         valid_to: formData.valid_to ? formData.valid_to : null,
-        source: formData.source
+        is_active: formData.is_active,
       };
 
       if (isEditing) {
-        const { error } = await supabase.from('legal_versions').update(payload).eq('id', id);
+        const { error } = await supabase.from('legal_versions').update(versionPayload).eq('id', id);
         if (error) throw error;
       } else {
-        const { data, error } = await supabase.from('legal_versions').insert(payload).select().single();
+        const { data, error } = await supabase
+          .from('legal_versions')
+          .insert(versionPayload)
+          .select()
+          .single();
         if (error) throw error;
         versionId = data.id;
       }
 
-      // Parâmetros Gerais — upsert
-      const generalPayload = { version_id: versionId, ...generalParams };
+      // Garante inss_ceiling preenchido (se 0, usa o teto da última faixa INSS)
+      const maxInssLimit = inssBrackets.reduce((max, b) => Math.max(max, Number(b.base_limit) || 0), 0);
+      const effectiveInssCeiling =
+        Number(generalParams.inss_ceiling) > 0 ? Number(generalParams.inss_ceiling) : maxInssLimit;
+
+      // Parâmetros Gerais — upsert por legal_version_id
+      const generalPayload = {
+        legal_version_id: versionId,
+        minimum_wage: Number(generalParams.minimum_wage) || 0,
+        inss_ceiling: effectiveInssCeiling,
+        dependent_deduction: Number(generalParams.dependent_deduction) || 0,
+        simplified_discount: Number(generalParams.simplified_discount) || 0,
+        family_salary_value: Number(generalParams.family_salary_value) || 0,
+        family_salary_ceiling: Number(generalParams.family_salary_ceiling) || 0,
+        fgts_standard_aliquot: Number(generalParams.fgts_standard_aliquot) || 8,
+        fgts_apprentice_aliquot: Number(generalParams.fgts_apprentice_aliquot) || 2,
+        irrf_exemption_limit: Number(generalParams.irrf_exemption_limit) || 0,
+        irrf_reduction_formula_limit: Number(generalParams.irrf_reduction_formula_limit) || 0,
+        irrf_reduction_a: Number(generalParams.irrf_reduction_a) || 0,
+        irrf_reduction_b: Number(generalParams.irrf_reduction_b) || 0,
+      };
+
       if (isEditing) {
         const { data: existing } = await supabase
           .from('general_legal_parameters')
           .select('id')
-          .eq('version_id', id)
+          .eq('legal_version_id', id)
           .maybeSingle();
 
         if (existing) {
-          await supabase.from('general_legal_parameters').update(generalPayload).eq('version_id', id);
+          const { error: genErr } = await supabase
+            .from('general_legal_parameters')
+            .update(generalPayload)
+            .eq('legal_version_id', id);
+          if (genErr) throw genErr;
         } else {
-          await supabase.from('general_legal_parameters').insert(generalPayload);
+          const { error: genErr } = await supabase
+            .from('general_legal_parameters')
+            .insert(generalPayload);
+          if (genErr) throw genErr;
         }
       } else {
-        await supabase.from('general_legal_parameters').insert(generalPayload);
+        const { error: genErr } = await supabase
+          .from('general_legal_parameters')
+          .insert(generalPayload);
+        if (genErr) throw genErr;
       }
 
-      // INSS Brackets — delete all then re-insert
+      // Faixas INSS — delete + re-insert item a item
       if (isEditing) {
-        await supabase.from('inss_parameters').delete().eq('version_id', id);
+        const { error: delInssErr } = await supabase
+          .from('inss_parameters')
+          .delete()
+          .eq('legal_version_id', id);
+        if (delInssErr) throw delInssErr;
       }
-      if (inssBrackets.length > 0) {
-        const inssPayload = inssBrackets.map((b, i) => ({
-          version_id: versionId,
+      for (let i = 0; i < inssBrackets.length; i++) {
+        const b = inssBrackets[i];
+        const { error: inssErr } = await supabase.from('inss_parameters').insert({
+          legal_version_id: versionId,
           bracket_number: i + 1,
-          base_limit: b.base_limit,
-          aliquot: b.aliquot,
-          deduction: b.deduction
-        }));
-        const { error: inssErr } = await supabase.from('inss_parameters').insert(inssPayload);
+          base_limit: Number(b.base_limit) || 0,
+          aliquot: Number(b.aliquot) || 0,
+        });
         if (inssErr) throw inssErr;
       }
 
-      // IRRF Brackets — delete all then re-insert
+      // Faixas IRRF — delete + re-insert item a item
       if (isEditing) {
-        await supabase.from('irrf_parameters').delete().eq('version_id', id);
+        const { error: delIrrfErr } = await supabase
+          .from('irrf_parameters')
+          .delete()
+          .eq('legal_version_id', id);
+        if (delIrrfErr) throw delIrrfErr;
       }
-      if (irrfBrackets.length > 0) {
-        const irrfPayload = irrfBrackets.map((b, i) => ({
-          version_id: versionId,
+      for (let i = 0; i < irrfBrackets.length; i++) {
+        const b = irrfBrackets[i];
+        const { error: irrfErr } = await supabase.from('irrf_parameters').insert({
+          legal_version_id: versionId,
           bracket_number: i + 1,
-          base_limit: b.base_limit,
-          aliquot: b.aliquot,
-          deduction: b.deduction
-        }));
-        const { error: irrfErr } = await supabase.from('irrf_parameters').insert(irrfPayload);
+          base_limit: b.base_limit !== null && b.base_limit !== undefined ? Number(b.base_limit) : null,
+          aliquot: Number(b.aliquot) || 0,
+          deduction: Number(b.deduction) || 0,
+        });
         if (irrfErr) throw irrfErr;
       }
 
-      toast.success('Versão salva com sucesso!');
+      toast.success('Versão de parâmetros legais salva com sucesso!');
       navigate('/configuracoes/tabelas-legais');
     } catch (error: any) {
       console.error('Error saving:', error);
-      toast.error('Erro ao salvar versão: ' + error.message);
+      toast.error('Erro ao salvar versão: ' + (error?.message || 'Verifique os campos informados.'));
     } finally {
       setSaving(false);
     }
@@ -265,7 +333,7 @@ export default function LegalTablesForm() {
 
   const handleGeneralChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
-    setGeneralParams(prev => ({ ...prev, [name]: parseFloat(value) || 0 }));
+    setGeneralParams((prev) => ({ ...prev, [name]: parseFloat(value) || 0 }));
   };
 
   if (loading) {
@@ -297,7 +365,7 @@ export default function LegalTablesForm() {
             {isEditing ? 'Editar Parâmetros Legais' : 'Nova Versão de Parâmetros'}
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Preencha as informações para consolidar regras de INSS, IRRF, FGTS, etc.
+            Configure as tabelas oficiais de INSS, IRRF, Salário Mínimo, Salário-Família e FGTS lidas pelo motor de folha.
           </p>
         </div>
       </div>
@@ -305,18 +373,38 @@ export default function LegalTablesForm() {
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Identificação da Versão */}
         <div className="panel">
-          <div className="p-6 border-b border-slate-100">
+          <div className="p-6 border-b border-slate-100 flex items-center justify-between">
             <h2 className="text-lg font-bold text-slate-900">Identificação da Versão</h2>
+            <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={formData.is_active}
+                onChange={(e) => setFormData({ ...formData, is_active: e.target.checked })}
+                className="rounded border-slate-300 text-primary-600 focus:ring-primary-500"
+              />
+              Versão Ativa
+            </label>
           </div>
           <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="col-span-2">
-              <label className="input-label">Nome da Versão</label>
+            <div className="col-span-2 md:col-span-1">
+              <label className="input-label">Código da Versão</label>
               <input
                 type="text"
                 required
-                value={formData.version_name}
-                onChange={e => setFormData({ ...formData, version_name: e.target.value })}
-                placeholder="Ex: CLT 2026"
+                value={formData.code}
+                onChange={(e) => setFormData({ ...formData, code: e.target.value })}
+                placeholder="Ex: LEGAL_2026 ou LEGAL_2027"
+                className="input-field font-mono"
+              />
+            </div>
+            <div className="col-span-2 md:col-span-1">
+              <label className="input-label">Descrição / Base Legal</label>
+              <input
+                type="text"
+                required
+                value={formData.description}
+                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                placeholder="Ex: Tabelas Oficiais 2026 — Portaria Interministerial + Lei 15.270/2025"
                 className="input-field"
               />
             </div>
@@ -326,7 +414,7 @@ export default function LegalTablesForm() {
                 type="date"
                 required
                 value={formData.valid_from}
-                onChange={e => setFormData({ ...formData, valid_from: e.target.value })}
+                onChange={(e) => setFormData({ ...formData, valid_from: e.target.value })}
                 className="input-field"
               />
             </div>
@@ -335,20 +423,10 @@ export default function LegalTablesForm() {
               <input
                 type="date"
                 value={formData.valid_to}
-                onChange={e => setFormData({ ...formData, valid_to: e.target.value })}
+                onChange={(e) => setFormData({ ...formData, valid_to: e.target.value })}
                 className="input-field"
               />
               <p className="text-xs text-slate-400 mt-1">Deixe em branco se for a versão vigente atual</p>
-            </div>
-            <div className="col-span-2">
-              <label className="input-label">Fonte de Referência</label>
-              <input
-                type="text"
-                value={formData.source}
-                onChange={e => setFormData({ ...formData, source: e.target.value })}
-                placeholder="Ex: Tabela do Governo, Medida Provisória..."
-                className="input-field"
-              />
             </div>
           </div>
         </div>
@@ -357,7 +435,7 @@ export default function LegalTablesForm() {
         <div className="panel">
           <div className="border-b border-slate-200">
             <nav className="flex -mb-px">
-              {tabs.map(tab => (
+              {tabs.map((tab) => (
                 <button
                   key={tab.key}
                   type="button"
@@ -378,57 +456,145 @@ export default function LegalTablesForm() {
           {activeTab === 'general' && (
             <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               <div>
-                <label className="input-label">Salário Mínimo</label>
-                <input type="number" step="0.01" required name="minimum_wage" value={generalParams.minimum_wage} onChange={handleGeneralChange} className="input-field" />
+                <label className="input-label">Salário Mínimo (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  name="minimum_wage"
+                  value={generalParams.minimum_wage}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label className="input-label">Teto do INSS (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  name="inss_ceiling"
+                  value={generalParams.inss_ceiling}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
               </div>
               <div>
                 <label className="input-label">Dedução p/ Dependente (IRRF)</label>
-                <input type="number" step="0.01" required name="dependent_deduction" value={generalParams.dependent_deduction} onChange={handleGeneralChange} className="input-field" />
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  name="dependent_deduction"
+                  value={generalParams.dependent_deduction}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
               </div>
               <div>
-                <label className="input-label">Desconto Simplificado</label>
-                <input type="number" step="0.01" required name="simplified_discount" value={generalParams.simplified_discount} onChange={handleGeneralChange} className="input-field" />
+                <label className="input-label">Desconto Simplificado IRRF (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  name="simplified_discount"
+                  value={generalParams.simplified_discount}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
               </div>
               <div>
-                <label className="input-label">Cota Salário-Família</label>
-                <input type="number" step="0.01" required name="family_salary_quota" value={generalParams.family_salary_quota} onChange={handleGeneralChange} className="input-field" />
+                <label className="input-label">Cota Salário-Família (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  name="family_salary_value"
+                  value={generalParams.family_salary_value}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
               </div>
               <div>
-                <label className="input-label">Limite Salário-Família</label>
-                <input type="number" step="0.01" required name="family_salary_limit" value={generalParams.family_salary_limit} onChange={handleGeneralChange} className="input-field" />
+                <label className="input-label">Teto Salário-Família (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  name="family_salary_ceiling"
+                  value={generalParams.family_salary_ceiling}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
               </div>
               <div>
                 <label className="input-label">Alíquota FGTS (Padrão %)</label>
-                <input type="number" step="0.01" required name="fgts_standard_aliquot" value={generalParams.fgts_standard_aliquot} onChange={handleGeneralChange} className="input-field" />
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  name="fgts_standard_aliquot"
+                  value={generalParams.fgts_standard_aliquot}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
               </div>
               <div>
                 <label className="input-label">Alíquota FGTS (Aprendiz %)</label>
-                <input type="number" step="0.01" required name="fgts_apprentice_aliquot" value={generalParams.fgts_apprentice_aliquot} onChange={handleGeneralChange} className="input-field" />
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  name="fgts_apprentice_aliquot"
+                  value={generalParams.fgts_apprentice_aliquot}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
               </div>
               <div>
-                <label className="input-label">VT - Desconto Máximo (%)</label>
-                <input type="number" step="0.01" required name="vt_max_discount_percentage" value={generalParams.vt_max_discount_percentage} onChange={handleGeneralChange} className="input-field" />
+                <label className="input-label">Isenção IRRF (Redutor até R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  name="irrf_exemption_limit"
+                  value={generalParams.irrf_exemption_limit}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
               </div>
               <div>
-                <label className="input-label">Isenção IRRF (Redutor até)</label>
-                <input type="number" step="0.01" name="irrf_exemption_limit" value={generalParams.irrf_exemption_limit} onChange={handleGeneralChange} className="input-field" />
-              </div>
-              <div>
-                <label className="input-label">Limite Fórmula Redutor IRRF</label>
-                <input type="number" step="0.01" name="irrf_reduction_formula_limit" value={generalParams.irrf_reduction_formula_limit} onChange={handleGeneralChange} className="input-field" />
-              </div>
-              <div>
-                <label className="input-label">Redutor Base IRRF (R$)</label>
-                <input type="number" step="0.01" name="irrf_base_reduction" value={generalParams.irrf_base_reduction} onChange={handleGeneralChange} className="input-field" />
+                <label className="input-label">Limite Fórmula Redutor IRRF (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  name="irrf_reduction_formula_limit"
+                  value={generalParams.irrf_reduction_formula_limit}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
               </div>
               <div>
                 <label className="input-label">Redutor IRRF - Termo A (Fixo)</label>
-                <input type="number" step="0.01" name="irrf_reduction_a" value={generalParams.irrf_reduction_a} onChange={handleGeneralChange} className="input-field" />
+                <input
+                  type="number"
+                  step="0.01"
+                  name="irrf_reduction_a"
+                  value={generalParams.irrf_reduction_a}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
                 <p className="text-xs text-slate-400 mt-1">Padrão 2026: 978,62</p>
               </div>
               <div>
                 <label className="input-label">Redutor IRRF - Coeficiente B</label>
-                <input type="number" step="0.000001" name="irrf_reduction_b" value={generalParams.irrf_reduction_b} onChange={handleGeneralChange} className="input-field" />
+                <input
+                  type="number"
+                  step="0.000001"
+                  name="irrf_reduction_b"
+                  value={generalParams.irrf_reduction_b}
+                  onChange={handleGeneralChange}
+                  className="input-field"
+                />
                 <p className="text-xs text-slate-400 mt-1">Padrão 2026: 0,133145</p>
               </div>
             </div>
@@ -440,7 +606,9 @@ export default function LegalTablesForm() {
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-slate-700">Tabela Progressiva INSS</h3>
-                  <p className="text-xs text-slate-400">Cada faixa é calculada progressivamente (por intervalo). A última faixa define o teto.</p>
+                  <p className="text-xs text-slate-400">
+                    Cada faixa é calculada progressivamente por intervalo. A última faixa define o teto previdenciário.
+                  </p>
                 </div>
                 <button type="button" onClick={addInssBracket} className="btn-primary !py-1.5 !px-3 !text-sm">
                   <Plus size={16} /> Faixa
@@ -459,7 +627,6 @@ export default function LegalTablesForm() {
                         <th className="pb-2 px-2 w-16">#</th>
                         <th className="pb-2 px-2">Limite da Faixa (R$)</th>
                         <th className="pb-2 px-2">Alíquota (%)</th>
-                        <th className="pb-2 px-2">Parcela a Deduzir (R$)</th>
                         <th className="pb-2 px-2 w-16"></th>
                       </tr>
                     </thead>
@@ -471,9 +638,10 @@ export default function LegalTablesForm() {
                             <input
                               type="number"
                               step="0.01"
-                              value={bracket.base_limit ?? ''}
-                              onChange={e => updateInssBracket(index, 'base_limit', e.target.value)}
-                              placeholder="Teto (vazio = sem limite)"
+                              required
+                              value={bracket.base_limit}
+                              onChange={(e) => updateInssBracket(index, 'base_limit', e.target.value)}
+                              placeholder="Ex: 1621.00"
                               className="input-field !py-1.5"
                             />
                           </td>
@@ -481,17 +649,9 @@ export default function LegalTablesForm() {
                             <input
                               type="number"
                               step="0.01"
+                              required
                               value={bracket.aliquot}
-                              onChange={e => updateInssBracket(index, 'aliquot', e.target.value)}
-                              className="input-field !py-1.5"
-                            />
-                          </td>
-                          <td className="py-2 px-2">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={bracket.deduction}
-                              onChange={e => updateInssBracket(index, 'deduction', e.target.value)}
+                              onChange={(e) => updateInssBracket(index, 'aliquot', e.target.value)}
                               className="input-field !py-1.5"
                             />
                           </td>
@@ -512,7 +672,7 @@ export default function LegalTablesForm() {
               )}
 
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-xs text-blue-700">
-                <strong>Como funciona:</strong> O INSS é progressivo. Ex: Faixa 1 cobra 7,5% até R$ 1.621. Faixa 2 cobra 9% sobre o que excede R$ 1.621 até R$ 2.902,84, e assim por diante. A "Parcela a Deduzir" é usada como atalho de cálculo alternativo.
+                <strong>Como funciona:</strong> O INSS é progressivo por faixa (EC 103/2019). Ex.: Faixa 1 cobra 7,5% até R$ 1.621,00; Faixa 2 cobra 9% sobre o que excede R$ 1.621,00 até R$ 2.902,84, e assim por diante até o teto.
               </div>
             </div>
           )}
@@ -523,7 +683,9 @@ export default function LegalTablesForm() {
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-slate-700">Tabela Progressiva IRRF</h3>
-                  <p className="text-xs text-slate-400">Faixas com alíquota e parcela a deduzir. A primeira faixa é de isenção (alíquota 0%).</p>
+                  <p className="text-xs text-slate-400">
+                    Faixas com alíquota e parcela a deduzir. A primeira faixa é de isenção (alíquota 0%) e a última fica sem limite.
+                  </p>
                 </div>
                 <button type="button" onClick={addIrrfBracket} className="btn-primary !py-1.5 !px-3 !text-sm">
                   <Plus size={16} /> Faixa
@@ -555,7 +717,7 @@ export default function LegalTablesForm() {
                               type="number"
                               step="0.01"
                               value={bracket.base_limit ?? ''}
-                              onChange={e => updateIrrfBracket(index, 'base_limit', e.target.value)}
+                              onChange={(e) => updateIrrfBracket(index, 'base_limit', e.target.value)}
                               placeholder="Vazio = sem limite (última faixa)"
                               className="input-field !py-1.5"
                             />
@@ -564,8 +726,9 @@ export default function LegalTablesForm() {
                             <input
                               type="number"
                               step="0.01"
+                              required
                               value={bracket.aliquot}
-                              onChange={e => updateIrrfBracket(index, 'aliquot', e.target.value)}
+                              onChange={(e) => updateIrrfBracket(index, 'aliquot', e.target.value)}
                               className="input-field !py-1.5"
                             />
                           </td>
@@ -573,8 +736,9 @@ export default function LegalTablesForm() {
                             <input
                               type="number"
                               step="0.01"
+                              required
                               value={bracket.deduction}
-                              onChange={e => updateIrrfBracket(index, 'deduction', e.target.value)}
+                              onChange={(e) => updateIrrfBracket(index, 'deduction', e.target.value)}
                               className="input-field !py-1.5"
                             />
                           </td>
@@ -595,7 +759,7 @@ export default function LegalTablesForm() {
               )}
 
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-xs text-amber-700">
-                <strong>Redutor 2026:</strong> O redutor adicional (isenção expandida até R$ 5.000 e fórmula até R$ 7.350) é configurado nos Parâmetros Gerais (aba anterior).
+                <strong>Redutor 2026 (Lei 15.270/2025):</strong> A isenção expandida até R$ 5.000,00 e a fórmula de redução gradual até R$ 7.350,00 são configuradas na aba <strong>Parâmetros Gerais</strong>.
               </div>
             </div>
           )}

@@ -1784,3 +1784,15 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
 
 - **Stepper & Toolbar Compactos**: Stepper de 4 etapas reduzido para faixa horizontal slim em 1 linha, remoção do texto genérico longo no cabeçalho da competência e padronização de todos os botões de ação em altura compacta `h-8 text-xs` (`Reprocessar`, `What-If`, `Pré-Folha`, `Comparativo`, `Guias & Obrigações`, `Enviar p/ Conferência`, `Excluir`), cabendo em 1 linha no notebook e no máximo 2 linhas enxutas no tablet.
 - **KPIs Compactos & Busca Instantânea de Holerites**: Cards KPI mais baixos (`px-3.5 py-2.5`) e adição de filtro de busca rápida por nome do colaborador diretamente no cabeçalho de `Holerites Gerados`, antecipando a visualização da folha já na primeira dobra da tela mesmo em empresas com grande volume de funcionários.
+
+
+---
+
+### 47.13 Adequação da Tela de Parâmetros Legais ao Schema v2.0 e Limpeza de Meta Tag PWA (02/12/2026)
+
+- **Listagem e Formulário de Parâmetros Legais (`apps/web/src/pages/Settings/LegalTables/List.tsx` e `Form.tsx`)**:
+  - Alinhamento integral com as colunas oficiais do PostgreSQL 17 v2.0: `code`, `description`, `valid_from`, `valid_to`, `is_active` em `legal_versions`; `legal_version_id` em `general_legal_parameters`, `inss_parameters` e `irrf_parameters` (eliminando os erros `500` de `version_id` inexistente); `inss_ceiling`, `family_salary_value`, `family_salary_ceiling` e remoção da coluna inexistente `deduction` em `inss_parameters`.
+  - Filtro de busca em tempo real na listagem, badge `Ativa/Inativa`, inserção item a item das faixas INSS/IRRF e normalização numérica/datas.
+- **Data Bridge (`apps/api/src/modules/data/dataBridgeRoutes.ts`)**:
+  - Inclusão de `GLOBAL_TABLES_WITHOUT_TENANT` (`legal_versions`, `general_legal_parameters`, `inss_parameters`, `irrf_parameters`, `permissions`, `role_permissions`) evitando injeção indevida de `tenant_id` em tabelas globais e aplicando verificação server-side de permissão `manage_legal_parameters` em `POST`, `PATCH` e `DELETE`.
+- **PWA (`apps/web/index.html`)**: Adicionada meta tag padrão `<meta name="mobile-web-app-capable" content="yes" />` eliminando o aviso de depreciação no console do Chrome.
