@@ -60,6 +60,7 @@ import { PortalLeaderSpaceView } from "../../components/portal/PortalLeaderSpace
 import { PortalClimatePulseCard, PortalEngagementView } from "../../components/portal/PortalEngagementView";
 import { PortalDigitalBadgeModal } from "../../components/portal/PortalDigitalBadgeModal";
 import { BirthdayCelebrationModal } from "../../components/dho/BirthdayCelebrationModal";
+import { STANDARD_DAILY_STEPS, getNextPunchStep } from "../../utils/punchSequence";
 
 // ── Types ──
 interface EmployeeAuth {
@@ -1327,81 +1328,150 @@ export default function EmployeePortal() {
           </div>
         ) : (
           <>
-            {/* ━━━━ HERO: BATER PONTO (REP-P PORTARIA MTP 671) ━━━━ */}
-            <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-3xl p-5 sm:p-6 text-white shadow-xl shadow-indigo-950/20 border border-slate-800 relative overflow-hidden animate-fade-up">
-              <div className="absolute -top-12 -right-12 w-48 h-48 bg-primary-500/10 rounded-full blur-3xl pointer-events-none" />
+            {/* ━━━━ HERO: RELÓGIO DE PONTO PREMIUM (REP-P PORTARIA MTP 671) ━━━━ */}
+            {(() => {
+              const nextStep = getNextPunchStep(todayPunches.length);
+              const hh = String(currentTime.getHours()).padStart(2, '0');
+              const mm = String(currentTime.getMinutes()).padStart(2, '0');
+              const ss = String(currentTime.getSeconds()).padStart(2, '0');
+              const fullDatePtBr = currentTime.toLocaleDateString('pt-BR', {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+              });
+              const ctaColors: Record<string, string> = {
+                emerald: 'from-emerald-400 via-emerald-500 to-teal-500 hover:from-emerald-300 hover:to-teal-400 text-slate-950 shadow-emerald-500/30',
+                amber: 'from-amber-400 via-amber-500 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 shadow-amber-500/30',
+                sky: 'from-sky-400 via-blue-500 to-indigo-500 hover:from-sky-300 hover:to-indigo-400 text-white shadow-sky-500/30',
+                violet: 'from-violet-500 via-indigo-500 to-purple-600 hover:from-violet-400 hover:to-purple-500 text-white shadow-violet-500/30',
+              };
+              const stepGlow: Record<string, string> = {
+                emerald: 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200',
+                amber: 'border-amber-400/60 bg-amber-500/15 text-amber-200',
+                sky: 'border-sky-400/60 bg-sky-500/15 text-sky-200',
+                violet: 'border-violet-400/60 bg-violet-500/15 text-violet-200',
+              };
 
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative z-10">
-                <div>
-                  <div className="flex items-center gap-2 mb-2 flex-wrap">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/30">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      REP-P Portaria MTP 671/2021
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-medium flex items-center gap-1">
-                      <MapPin size={11} className="text-emerald-400" /> Geofence & QR Code
-                    </span>
-                  </div>
+              return (
+                <div className="bg-gradient-to-br from-[#070b18] via-[#0e162e] to-[#111b36] rounded-[28px] p-5 sm:p-6 text-white shadow-2xl shadow-slate-950/25 border border-white/10 relative overflow-hidden animate-fade-up">
+                  {/* Brilhos ambientais sutis */}
+                  <div className="absolute -top-16 -right-12 w-56 h-56 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none" />
+                  <div className="absolute -bottom-20 -left-12 w-52 h-52 bg-indigo-500/15 rounded-full blur-3xl pointer-events-none" />
 
-                  <div className="flex items-baseline gap-2.5">
-                    <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight font-mono text-white">
-                      {currentTime.toLocaleTimeString('pt-BR')}
-                    </h2>
-                    <span className="text-xs text-slate-300 capitalize font-medium">
-                      {currentTime.toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' })}
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  onClick={() => setShowPunchModal(true)}
-                  className="group relative inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-emerald-500/25 transition-all duration-200 active:scale-95 cursor-pointer"
-                >
-                  <Clock size={18} className="group-hover:rotate-12 transition-transform duration-200" />
-                  <span>Bater Ponto</span>
-                </button>
-              </div>
-
-              {/* Marcações de Hoje */}
-              <div className="mt-5 pt-4 border-t border-slate-800/80">
-                <div className="flex items-center justify-between mb-2.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Marcações de Hoje ({todayPunches.length})
-                  </span>
-                  <span className="text-[11px] text-slate-400 font-medium">
-                    {profile?.contract?.position_title || 'Jornada Ativa'}
-                  </span>
-                </div>
-
-                {todayPunches.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic py-1">
-                    Nenhuma marcação registrada hoje. Clique em "Bater Ponto" para iniciar sua jornada.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {todayPunches.map((punch, idx) => (
-                      <div
-                        key={punch.id || idx}
-                        className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-700/60 text-xs"
-                      >
-                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                        <span className="font-bold text-white tabular-nums">
-                          {formatPunchTime(punch.original_timestamp)}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5 relative z-10">
+                    <div>
+                      <div className="flex items-center gap-2 mb-2.5 flex-wrap">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          REP-P Portaria MTP 671/2021
                         </span>
-                        <span className="text-slate-300 text-[11px]">
-                          {formatPunchTypeLabel(punch.entry_type)}
+                        <span className="text-[10px] text-slate-400 font-semibold flex items-center gap-1">
+                          <MapPin size={11} className="text-emerald-400" /> Sequência Automática · GPS
                         </span>
-                        {punch.receipt_code && (
-                          <span className="text-[10px] text-emerald-400 font-mono font-bold" title="Comprovante Válido">
-                            ✓
-                          </span>
-                        )}
                       </div>
-                    ))}
+
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400 capitalize mb-1">
+                        {fullDatePtBr}
+                      </p>
+
+                      <div className="inline-flex items-baseline gap-1 font-mono tabular-nums">
+                        <span className="text-4xl sm:text-5xl font-black tracking-tight text-white">
+                          {hh}
+                        </span>
+                        <span className="text-3xl sm:text-4xl font-black text-emerald-400 animate-pulse">:</span>
+                        <span className="text-4xl sm:text-5xl font-black tracking-tight text-white">
+                          {mm}
+                        </span>
+                        <span className="ml-1.5 px-2 py-0.5 rounded-lg bg-white/10 border border-white/10 text-xs font-extrabold text-emerald-300 self-center">
+                          {ss}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowPunchModal(true)}
+                      className={`group relative inline-flex flex-col sm:flex-row items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-gradient-to-r font-extrabold text-sm shadow-xl transition-all duration-200 active:scale-[0.97] cursor-pointer shrink-0 ${ctaColors[nextStep.theme]}`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Clock size={18} className="group-hover:rotate-12 transition-transform duration-200" />
+                        <span>{nextStep.actionLabel}</span>
+                      </span>
+                      <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-black/15">
+                        {nextStep.order}ª{nextStep.order <= 4 ? '/4' : ' Extra'}
+                      </span>
+                    </button>
                   </div>
-                )}
-              </div>
-            </div>
+
+                  {/* Stepper Visual das 4 Marcações de Hoje */}
+                  <div className="mt-5 pt-4 border-t border-white/10 relative z-10">
+                    <div className="flex items-center justify-between mb-3">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Jornada de Hoje ({todayPunches.length} {todayPunches.length === 1 ? 'marcação' : 'marcações'})
+                      </span>
+                      <span className="text-[11px] text-slate-400 font-medium truncate max-w-[180px]">
+                        {profile?.contract?.position_title || 'Jornada Ativa'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {STANDARD_DAILY_STEPS.map((step, idx) => {
+                        const punch = todayPunches[idx];
+                        const isDone = Boolean(punch);
+                        const isNext = !isDone && idx === todayPunches.length;
+                        return (
+                          <div
+                            key={step.order}
+                            className={`rounded-2xl px-3 py-2.5 border transition-all ${
+                              isDone
+                                ? 'bg-emerald-500/15 border-emerald-400/40 text-white'
+                                : isNext
+                                ? `${stepGlow[step.theme]} shadow-md`
+                                : 'bg-white/[0.03] border-white/10 text-slate-500'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[10px] font-bold uppercase tracking-wider">
+                              <span className="truncate">
+                                {step.order}ª · {step.shortLabel}
+                              </span>
+                              {isDone ? (
+                                <Check size={12} className="text-emerald-400 shrink-0" />
+                              ) : isNext ? (
+                                <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse shrink-0" />
+                              ) : null}
+                            </div>
+                            <p className="text-sm font-mono font-extrabold tabular-nums mt-1">
+                              {isDone
+                                ? formatPunchTime(punch.original_timestamp || punch.punched_at)
+                                : isNext
+                                ? 'Próxima'
+                                : '--:--'}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {todayPunches.length > 4 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {todayPunches.slice(4).map((punch, extraIdx) => (
+                          <span
+                            key={punch.id || extraIdx}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/10 border border-white/15 text-[11px] font-mono font-bold text-white"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                            {formatPunchTime(punch.original_timestamp || punch.punched_at)}
+                            <span className="text-slate-300 font-sans text-[10px]">
+                              {extraIdx % 2 === 0 ? 'Ent. Extra' : 'Saí. Extra'}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* ━━━━ Quick Actions Grid ━━━━ */}
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 animate-fade-up stagger-1">
@@ -2787,6 +2857,7 @@ export default function EmployeePortal() {
         workerCpf={profile?.cpf || ''}
         companyName={companyData.name}
         companyCnpj={companyData.cnpj}
+        todayPunches={todayPunches}
         onPunchSuccess={() => {
           if (profile?.contract?.id) {
             loadTimeTrackingData(profile.contract.id);

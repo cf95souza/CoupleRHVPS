@@ -1689,3 +1689,16 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - Suporte completo aos operadores de query `__not_eq`, `__neq`, `__not_is`, `__gt`, `__lt`, `__ilike`, `__like` e inclusão de rubricas globais (`tenant_id IS NULL`) ao filtrar `rubrics` por `tenant_id`.
 
 - **Correção pós-login no Portal (`apiClient.ts` + `EmployeePortal.tsx`, 02/12/2026)**: Desembrulho do payload `{ data }` retornado por `/api/v1/rpc/*` (eliminando `TypeError: personalDocs.find is not a function`), blindagem defensiva `Array.isArray` nos estados do Portal e remoção da consulta legada `time_entries` (403) em favor do endpoint nativo `/api/v1/portal/time-records`.
+
+
+---
+
+### 47.6 Relógio de Ponto Premium e Sequência Automática Server-Side (02/12/2026)
+
+- **Sequência Automática Server-Side (`timeTrackingRoutes.ts`, `portalRoutes.ts`)**:
+  - Removida a dependência de escolha manual pelo colaborador: em `POST /api/v1/time-tracking/punch` e `sync-offline`, o servidor calcula a contagem de batidas no dia civil (fuso horário do tenant) e impõe automaticamente a ordem `1ª Entrada` (`ENTRY`) → `2ª Saída Almoço` (`INTERVAL_START`) → `3ª Retorno Almoço` (`INTERVAL_END`) → `4ª Saída` (`EXIT`) → `5ª+ Entrada/Saída Extra`.
+  - `GET /api/v1/time-tracking/punches/audit` e `GET /api/v1/portal/time-records` usam `ROW_NUMBER() OVER (PARTITION BY contract_id, dia_civil ORDER BY punched_at ASC)` para rotular todas as batidas de forma 100% consistente entre o Portal e o Painel do RH.
+- **Redesign do Relógio de Ponto (`TimePunchModal.tsx`, `EmployeePortal.tsx`, `punchSequence.ts`)**:
+  - Novo mostrador digital dark glass com segundos em destaque, data por extenso, timeline visual das 4 marcações do dia (concluídas com horário real + próxima destacada), remoção total da seleção manual de tipo de marcação, botão de atualização rápida de GPS e acentuação PT-BR corrigida em `geoValidator.ts`.
+- **Painel do RH (`timeManagementService.ts`, `TimeManagement.tsx`)**:
+  - Cartão de Ponto Mensal enriquecido com etiquetas sequenciais coloridas (`Entrada`, `Almoço`, `Retorno`, `Saída`, `Ent. Extra`, `Saí. Extra`) alinhadas à ordenação cronológica do dia.

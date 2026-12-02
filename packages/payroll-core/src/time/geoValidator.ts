@@ -319,7 +319,7 @@ export function validateAntiSpoofingAndMultiGeofence(params: {
         allowedRadiusMeters: geoWorkplaces[0]?.radius_meters || 50,
         speedKmh,
         fraudFlags,
-        message: 'GPS obrigatorio nao recebido para cerca eletronica ativa.',
+        message: 'GPS obrigatório não recebido para cerca eletrônica ativa.',
       };
     }
     return {

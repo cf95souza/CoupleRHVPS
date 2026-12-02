@@ -8,6 +8,7 @@
  * - Central de Aprovações (Ajustes de Ponto, Contestações de Espelho e Compensações de Banco de Horas)
  */
 
+import { getPunchStepByZeroIndex } from '../../utils/punchSequence';
 import { supabase } from '../../lib/apiClient';
 import {
   TimeBankService,
@@ -908,6 +909,14 @@ export class TimeManagementService {
         const minA = a.is_shifted && ha < 12 ? (ha + 24) * 60 + ma : ha * 60 + ma;
         const minB = b.is_shifted && hb < 12 ? (hb + 24) * 60 + mb : hb * 60 + mb;
         return minA - minB;
+      });
+
+      // Aplica classificação sequencial oficial em cada marcação do dia (1ª Entrada -> 2ª Saída Almoço -> 3ª Retorno -> 4ª Saída)
+      dayPunches.forEach((p, idx) => {
+        const step = getPunchStepByZeroIndex(idx);
+        p.sequence_index = step.order;
+        p.sequence_label = step.label;
+        p.sequence_short_label = step.shortLabel;
       });
 
       // Calcular pares de batidas do dia
@@ -2342,6 +2351,9 @@ export interface MonthlyPunchItem {
   is_shifted?: boolean;
   original_date?: string;
   adjustment_id?: string;
+  sequence_index?: number;
+  sequence_label?: string;
+  sequence_short_label?: string;
 }
 
 export interface MonthlyDayTimesheet {

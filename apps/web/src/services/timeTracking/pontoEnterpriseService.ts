@@ -3,7 +3,7 @@ import type { QueuedOfflinePunch } from '../../lib/offlinePunchQueue';
 
 export interface EnterprisePunchPayload {
   workerId?: string;
-  punchType: 'ENTRY' | 'INTERVAL_START' | 'INTERVAL_END' | 'EXIT' | 'IN' | 'BREAK_START' | 'BREAK_END' | 'OUT';
+  punchType?: 'ENTRY' | 'INTERVAL_START' | 'INTERVAL_END' | 'EXIT' | 'IN' | 'BREAK_START' | 'BREAK_END' | 'OUT';
   latitude?: number | null;
   longitude?: number | null;
   accuracy?: number | null;
@@ -118,6 +118,15 @@ class PontoEnterpriseService {
       '/api/v1/portal/workplaces'
     );
     return res.data;
+  }
+
+  public async fetchTodayPortalPunches() {
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const res = await apiClient.get<{ success: boolean; data: any[] }>(
+      `/api/v1/portal/time-records?startDate=${todayIso}&endDate=${todayIso}`
+    );
+    return Array.isArray(res?.data) ? res.data : [];
   }
 
   public async fetchPortalPunchReceipt(punchId: string) {

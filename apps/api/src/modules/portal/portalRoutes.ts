@@ -226,27 +226,69 @@ export const portalRoutes: FastifyPluginAsync = async (app) => {
 
     try {
       const records = await request.withContext(async (client) => {
+        const tzRes = await client.query(
+          `SELECT timezone FROM public.tenant_settings WHERE tenant_id = $1::uuid LIMIT 1;`,
+          [request.user!.tenant_id]
+        );
+        const timeZone = tzRes.rows[0]?.timezone || 'America/Sao_Paulo';
+
         const { rows } = await client.query(
-          `SELECT tpr.*
+          `SELECT tpr.*,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY tpr.contract_id, (tpr.punched_at AT TIME ZONE $5)::date
+                    ORDER BY tpr.punched_at ASC, tpr.id ASC
+                  )::int AS daily_sequence
            FROM public.time_punch_records tpr
            JOIN public.contracts c ON c.id = tpr.contract_id
            JOIN public.workers w ON w.id = c.worker_id
            WHERE (w.id = $1::uuid OR w.user_id = $2::uuid)
-             AND ($3::timestamptz IS NULL OR tpr.punched_at >= $3::timestamptz)
-             AND ($4::timestamptz IS NULL OR tpr.punched_at <= $4::timestamptz)
-           ORDER BY tpr.punched_at DESC
+             AND ($3::date IS NULL OR (tpr.punched_at AT TIME ZONE $5)::date >= $3::date)
+             AND ($4::date IS NULL OR (tpr.punched_at AT TIME ZONE $5)::date <= $4::date)
+           ORDER BY tpr.punched_at ASC
            LIMIT 200;`,
           [
             request.user!.worker_id || null,
             request.user!.sub,
-            query.startDate ? `${query.startDate}T00:00:00Z` : null,
-            query.endDate ? `${query.endDate}T23:59:59Z` : null,
+            query.startDate || null,
+            query.endDate || null,
+            timeZone,
           ]
         );
-        return rows.map((r: any) => ({
-          ...r,
-          entry_type_label: formatEntryTypePtBr(r.punch_type),
-        }));
+        return rows.map((r: any) => {
+          const seq = Number(r.daily_sequence || 0);
+          const seqType =
+            seq === 1
+              ? 'ENTRY'
+              : seq === 2
+              ? 'INTERVAL_START'
+              : seq === 3
+              ? 'INTERVAL_END'
+              : seq === 4
+              ? 'EXIT'
+              : seq % 2 === 1
+              ? 'ENTRY'
+              : 'EXIT';
+          const seqLabel =
+            seq === 1
+              ? 'Entrada'
+              : seq === 2
+              ? 'Saída Almoço'
+              : seq === 3
+              ? 'Retorno Almoço'
+              : seq === 4
+              ? 'Saída'
+              : seq > 4
+              ? seq % 2 === 1
+                ? 'Entrada Extra'
+                : 'Saída Extra'
+              : formatEntryTypePtBr(r.punch_type);
+          return {
+            ...r,
+            sequence_index: seq || null,
+            punch_type: seq > 0 ? seqType : r.punch_type,
+            entry_type_label: seqLabel,
+          };
+        });
       });
       return reply.send({ success: true, data: records });
     } catch {

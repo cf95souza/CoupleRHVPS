@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Clock,
   MapPin,
@@ -13,6 +14,14 @@ import {
   WifiOff,
   Navigation,
   ExternalLink,
+  RefreshCw,
+  LogIn,
+  Coffee,
+  RotateCcw,
+  LogOut,
+  Check,
+  Lock,
+  Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -26,6 +35,20 @@ import {
   syncOfflinePunches,
 } from '../../lib/offlinePunchQueue';
 import { pontoEnterpriseService } from '../../services/timeTracking/pontoEnterpriseService';
+import {
+  STANDARD_DAILY_STEPS,
+  getNextPunchStep,
+  type PunchSequenceStep,
+} from '../../utils/punchSequence';
+
+interface TodayPunchLite {
+  id?: string;
+  original_timestamp?: string;
+  punched_at?: string;
+  entry_type?: string;
+  punch_type?: string;
+  entry_type_label?: string;
+}
 
 interface TimePunchModalProps {
   isOpen: boolean;
@@ -35,6 +58,7 @@ interface TimePunchModalProps {
   workerCpf: string;
   companyName: string;
   companyCnpj: string;
+  todayPunches?: TodayPunchLite[];
   onPunchSuccess?: () => void;
 }
 
@@ -45,11 +69,77 @@ interface PunchReceipt {
   receipt_code: string;
   entry_type: string;
   entry_type_label: string;
+  sequence_index?: number | null;
   sha256_hash: string;
   qr_code_data_url?: string;
   verification_url?: string;
   offline_queued?: boolean;
   geofence_status?: string;
+}
+
+function formatShortTime(ts?: string | null): string {
+  if (!ts) return '--:--';
+  try {
+    const dt = new Date(ts);
+    if (Number.isNaN(dt.getTime())) return '--:--';
+    return dt.toLocaleTimeString('pt-BR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'America/Sao_Paulo',
+    });
+  } catch {
+    return '--:--';
+  }
+}
+
+function getStepIcon(step: PunchSequenceStep, size = 18) {
+  switch (step.punchType) {
+    case 'ENTRY':
+      return <LogIn size={size} />;
+    case 'INTERVAL_START':
+      return <Coffee size={size} />;
+    case 'INTERVAL_END':
+      return <RotateCcw size={size} />;
+    case 'EXIT':
+      return <LogOut size={size} />;
+  }
+}
+
+function getThemeStyles(theme: PunchSequenceStep['theme']) {
+  switch (theme) {
+    case 'emerald':
+      return {
+        badge: 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40',
+        glow: 'from-emerald-500/25 via-teal-500/10 to-transparent',
+        iconBg: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30',
+        cta: 'from-emerald-500 via-emerald-600 to-teal-600 hover:from-emerald-400 hover:to-teal-500 shadow-emerald-500/30',
+        ring: 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200',
+      };
+    case 'amber':
+      return {
+        badge: 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/40',
+        glow: 'from-amber-500/25 via-orange-500/10 to-transparent',
+        iconBg: 'bg-amber-500/20 text-amber-300 border-amber-400/30',
+        cta: 'from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-500 shadow-amber-500/30',
+        ring: 'border-amber-400/60 bg-amber-500/15 text-amber-200',
+      };
+    case 'sky':
+      return {
+        badge: 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40',
+        glow: 'from-sky-500/25 via-blue-500/10 to-transparent',
+        iconBg: 'bg-sky-500/20 text-sky-300 border-sky-400/30',
+        cta: 'from-sky-500 via-blue-600 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 shadow-sky-500/30',
+        ring: 'border-sky-400/60 bg-sky-500/15 text-sky-200',
+      };
+    case 'violet':
+      return {
+        badge: 'bg-violet-500/20 text-violet-200 ring-1 ring-violet-400/40',
+        glow: 'from-violet-500/25 via-indigo-500/10 to-transparent',
+        iconBg: 'bg-violet-500/20 text-violet-300 border-violet-400/30',
+        cta: 'from-violet-600 via-indigo-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 shadow-violet-500/30',
+        ring: 'border-violet-400/60 bg-violet-500/15 text-violet-200',
+      };
+  }
 }
 
 export const TimePunchModal: React.FC<TimePunchModalProps> = ({
@@ -60,11 +150,12 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
   workerCpf,
   companyName,
   companyCnpj,
+  todayPunches: initialTodayPunches = [],
   onPunchSuccess,
 }) => {
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [entryType, setEntryType] = useState<'ENTRY' | 'INTERVAL_START' | 'INTERVAL_END' | 'EXIT'>('ENTRY');
   const [loading, setLoading] = useState(false);
+  const [liveTodayPunches, setLiveTodayPunches] = useState<TodayPunchLite[]>(initialTodayPunches);
   const [geoState, setGeoState] = useState<{
     latitude: number | null;
     longitude: number | null;
@@ -85,64 +176,11 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
   const [geofenceResult, setGeofenceResult] = useState<AntiSpoofingGeoResult | null>(null);
   const [geofenceLoading, setGeofenceLoading] = useState(true);
 
-  // Selfie opcional LGPD
   const [selfieConsentActive, setSelfieConsentActive] = useState(false);
   const [selfieBase64, setSelfieBase64] = useState<string | null>(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen || !contractId) return;
-    let mounted = true;
-    setGeofenceLoading(true);
-    setSelfieBase64(null);
-
-    Promise.all([
-      pontoEnterpriseService.fetchPortalWorkplaces().catch(() => ({ isTelework: false, workplaces: [] })),
-      pontoEnterpriseService.fetchLgpdConsents().catch(() => []),
-      listOfflinePunches().catch(() => []),
-    ])
-      .then(([wpRes, consents, offlineQueue]) => {
-        if (!mounted) return;
-        setIsTelework(Boolean(wpRes?.isTelework));
-        setWorkplaces(
-          (wpRes?.workplaces || []).map((w: any) => ({
-            id: w.id,
-            name: w.name,
-            latitude: w.latitude !== null ? Number(w.latitude) : null,
-            longitude: w.longitude !== null ? Number(w.longitude) : null,
-            radius_meters: Number(w.radius_meters || 50),
-            enforce_geofence: Boolean(w.enforce_geofence),
-            max_accuracy_meters: Number(w.max_accuracy_meters || 150),
-            allow_external_audit: Boolean(w.allow_external_audit),
-          }))
-        );
-        const hasSelfieConsent = (consents || []).some(
-          (c: any) => c.consent_category === 'BIOMETRIC_SELFIE_PUNCH' && c.granted && !c.revoked_at
-        );
-        setSelfieConsentActive(hasSelfieConsent);
-        setPendingOfflineCount(offlineQueue.length);
-      })
-      .finally(() => {
-        if (mounted) setGeofenceLoading(false);
-      });
-
-    return () => {
-      mounted = false;
-    };
-  }, [isOpen, contractId]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setReceipt(null);
-      return;
-    }
-
+  const requestGpsLocation = useCallback(() => {
     if (!navigator.geolocation) {
       setGeoState({
         latitude: null,
@@ -176,7 +214,67 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
   }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !contractId) return;
+    let mounted = true;
+    setGeofenceLoading(true);
+    setSelfieBase64(null);
+    setLiveTodayPunches(initialTodayPunches);
+
+    Promise.all([
+      pontoEnterpriseService.fetchPortalWorkplaces().catch(() => ({ isTelework: false, workplaces: [] })),
+      pontoEnterpriseService.fetchLgpdConsents().catch(() => []),
+      listOfflinePunches().catch(() => []),
+      pontoEnterpriseService.fetchTodayPortalPunches().catch(() => null),
+    ])
+      .then(([wpRes, consents, offlineQueue, freshToday]) => {
+        if (!mounted) return;
+        setIsTelework(Boolean(wpRes?.isTelework));
+        setWorkplaces(
+          (wpRes?.workplaces || []).map((w: any) => ({
+            id: w.id,
+            name: w.name,
+            latitude: w.latitude !== null ? Number(w.latitude) : null,
+            longitude: w.longitude !== null ? Number(w.longitude) : null,
+            radius_meters: Number(w.radius_meters || 50),
+            enforce_geofence: Boolean(w.enforce_geofence),
+            max_accuracy_meters: Number(w.max_accuracy_meters || 150),
+            allow_external_audit: Boolean(w.allow_external_audit),
+          }))
+        );
+        const hasSelfieConsent = (consents || []).some(
+          (c: any) => c.consent_category === 'BIOMETRIC_SELFIE_PUNCH' && c.granted && !c.revoked_at
+        );
+        setSelfieConsentActive(hasSelfieConsent);
+        setPendingOfflineCount(offlineQueue.length);
+        if (Array.isArray(freshToday)) {
+          setLiveTodayPunches(freshToday);
+        }
+      })
+      .finally(() => {
+        if (mounted) setGeofenceLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen, contractId]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setReceipt(null);
+      return;
+    }
+    requestGpsLocation();
+  }, [isOpen, requestGpsLocation]);
 
   useEffect(() => {
     if (geofenceLoading || geoState.loading) return;
@@ -191,6 +289,10 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
   }, [geoState, workplaces, isTelework, geofenceLoading]);
 
   if (!isOpen) return null;
+
+  const effectiveTodayCount = liveTodayPunches.length + pendingOfflineCount;
+  const nextStep = getNextPunchStep(effectiveTodayCount);
+  const themeStyles = getThemeStyles(nextStep.theme);
 
   const handleSelfieSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -208,6 +310,8 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
       setPendingOfflineCount(res.remaining);
       if (res.synced > 0) {
         toast.success(`${res.synced} batida(s) offline sincronizada(s) com o servidor!`);
+        const fresh = await pontoEnterpriseService.fetchTodayPortalPunches().catch(() => null);
+        if (Array.isArray(fresh)) setLiveTodayPunches(fresh);
         if (onPunchSuccess) onPunchSuccess();
       }
     } catch (err: any) {
@@ -228,7 +332,7 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
     const queueOfflineFallback = async () => {
       await enqueueOfflinePunch({
         clientUuid,
-        punchType: entryType,
+        punchType: nextStep.punchType,
         latitude: geoState.latitude,
         longitude: geoState.longitude,
         accuracy: geoState.accuracy,
@@ -246,8 +350,9 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
         nsr: 0,
         punched_at: deviceTimestamp,
         receipt_code: `OFFLINE-${clientUuid.slice(0, 8).toUpperCase()}`,
-        entry_type: entryType,
-        entry_type_label: getEntryLabel(entryType),
+        entry_type: nextStep.punchType,
+        entry_type_label: nextStep.label,
+        sequence_index: nextStep.order,
         sha256_hash: 'AGUARDANDO_SINCRONIZACAO_OFFLINE_PWA',
         offline_queued: true,
       });
@@ -260,8 +365,8 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
         return;
       }
 
+      // A sequência oficial é calculada e garantida no servidor (server-side)
       const data = await pontoEnterpriseService.registerPunch({
-        punchType: entryType,
         latitude: geoState.latitude,
         longitude: geoState.longitude,
         accuracy: geoState.accuracy,
@@ -279,14 +384,15 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
         nsr: Number(data.nsr || 0),
         punched_at: data.punched_at,
         receipt_code: data.receipt_code,
-        entry_type: data.punch_type || entryType,
-        entry_type_label: data.entry_type_label || getEntryLabel(entryType),
+        entry_type: data.punch_type || nextStep.punchType,
+        entry_type_label: data.entry_type_label || nextStep.label,
+        sequence_index: data.sequence_index || nextStep.order,
         sha256_hash: data.sha256_hash,
         qr_code_data_url: data.qr_code_data_url,
         verification_url: data.verification_url,
         geofence_status: data.geofence_status,
       });
-      toast.success('Ponto registrado no servidor! Comprovante REP-P emitido.');
+      toast.success(`${data.entry_type_label || nextStep.label} registrada com sucesso!`);
       if (onPunchSuccess) onPunchSuccess();
     } catch (err: any) {
       const isNetworkErr = !navigator.onLine || String(err?.message || '').includes('Failed to fetch');
@@ -300,50 +406,173 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
     }
   };
 
-  const getEntryLabel = (type: string) => {
-    switch (type) {
-      case 'ENTRY':
-        return 'Entrada';
-      case 'INTERVAL_START':
-        return 'Saída Almoço';
-      case 'INTERVAL_END':
-        return 'Retorno Almoço';
-      case 'EXIT':
-        return 'Saída';
-      default:
-        return 'Marcação';
-    }
-  };
-
   const formattedHours = String(currentTime.getHours()).padStart(2, '0');
   const formattedMinutes = String(currentTime.getMinutes()).padStart(2, '0');
   const formattedSeconds = String(currentTime.getSeconds()).padStart(2, '0');
+  const fullDateLabel = currentTime.toLocaleDateString('pt-BR', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-      <div className="bg-white rounded-3xl shadow-2xl border border-slate-100 max-w-md w-full overflow-hidden max-h-[92vh] flex flex-col">
-        <div className="bg-gradient-to-r from-primary-600 to-indigo-600 px-6 py-4 text-white flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center">
-              <Clock size={22} className="text-white" />
+  const blocked = geofenceResult ? !geofenceResult.isAllowed : false;
+  const waiting = geoState.loading || geofenceLoading;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-md animate-fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Relógio de Ponto Eletrônico"
+    >
+      <div className="bg-white rounded-[28px] shadow-2xl shadow-slate-950/40 border border-slate-200/80 max-w-md w-full overflow-hidden max-h-[94vh] flex flex-col animate-fade-up">
+        {/* ━━━━ CABEÇALHO + MOSTRADOR DIGITAL PREMIUM ━━━━ */}
+        <div className="relative bg-gradient-to-br from-[#070b18] via-[#0e162e] to-[#111c3a] px-6 pt-5 pb-6 text-white overflow-hidden shrink-0">
+          {/* Glow ambiental dinâmico pela etapa */}
+          <div
+            className={`absolute -top-16 -right-12 w-56 h-56 rounded-full bg-gradient-to-br ${themeStyles.glow} blur-3xl pointer-events-none`}
+          />
+          <div className="absolute -bottom-20 -left-16 w-48 h-48 rounded-full bg-indigo-500/15 blur-3xl pointer-events-none" />
+
+          {/* Barra superior */}
+          <div className="relative z-10 flex items-center justify-between mb-5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center backdrop-blur-sm">
+                <Clock size={18} className="text-emerald-300" />
+              </div>
+              <div>
+                <p className="text-xs font-extrabold tracking-tight text-white leading-tight">
+                  Relógio de Ponto REP-P
+                </p>
+                <p className="text-[10px] text-slate-400 font-medium">
+                  Portaria MTP 671/2021 · Sequência Automática
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-lg font-bold leading-tight">Ponto Eletrônico Enterprise</h2>
-              <p className="text-xs text-white/80">REP-P · Anti-Spoofing & Offline PWA</p>
-            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar relógio de ponto"
+              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <X size={16} />
+            </button>
           </div>
-          <button onClick={onClose} className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center">
-            <X size={18} />
-          </button>
+
+          {!receipt ? (
+            <>
+              {/* Mostrador Digital de Alto Impacto */}
+              <div className="relative z-10 text-center py-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400 capitalize mb-1.5">
+                  {fullDateLabel}
+                </p>
+                <div className="inline-flex items-baseline justify-center gap-1 font-mono tabular-nums select-none">
+                  <span className="text-5xl sm:text-[54px] font-black tracking-tight text-white drop-shadow-sm">
+                    {formattedHours}
+                  </span>
+                  <span className="text-4xl font-black text-emerald-400/90 animate-pulse px-0.5">:</span>
+                  <span className="text-5xl sm:text-[54px] font-black tracking-tight text-white drop-shadow-sm">
+                    {formattedMinutes}
+                  </span>
+                  <span className="ml-1.5 px-2 py-0.5 rounded-lg bg-white/10 border border-white/10 text-sm font-extrabold text-emerald-300 self-center">
+                    {formattedSeconds}
+                  </span>
+                </div>
+              </div>
+
+              {/* Próxima Marcação Automática (Sem escolha manual) */}
+              <div className="relative z-10 mt-4 rounded-2xl bg-white/[0.06] border border-white/10 p-3.5 backdrop-blur-md">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${themeStyles.iconBg}`}
+                    >
+                      {getStepIcon(nextStep, 20)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${themeStyles.badge}`}>
+                          {nextStep.order}ª Batida {nextStep.order <= 4 ? 'de 4' : '· Extra'}
+                        </span>
+                      </div>
+                      <p className="text-base font-extrabold text-white tracking-tight mt-0.5 truncate">
+                        {nextStep.label}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-300 bg-white/10 px-2 py-1 rounded-lg"
+                      title="A ordem das batidas é automática e validada pelo servidor"
+                    >
+                      <Lock size={10} className="text-emerald-300" /> Automático
+                    </span>
+                  </div>
+                </div>
+
+                {/* Timeline Visual dos 4 Marcos da Jornada */}
+                <div className="grid grid-cols-4 gap-1.5 mt-3.5 pt-3 border-t border-white/10">
+                  {STANDARD_DAILY_STEPS.map((step, idx) => {
+                    const recorded = liveTodayPunches[idx];
+                    const isDone = Boolean(recorded);
+                    const isCurrent = !isDone && idx === effectiveTodayCount;
+                    return (
+                      <div
+                        key={step.order}
+                        className={`rounded-xl px-1.5 py-2 text-center border transition-all ${
+                          isDone
+                            ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                            : isCurrent
+                            ? `${themeStyles.ring} shadow-sm`
+                            : 'bg-white/[0.03] border-white/5 text-slate-500'
+                        }`}
+                      >
+                        <div className="flex items-center justify-center gap-1 text-[9px] font-bold uppercase tracking-wider truncate">
+                          {isDone && <Check size={10} className="text-emerald-400 shrink-0" />}
+                          {isCurrent && <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse shrink-0" />}
+                          <span className="truncate">{step.shortLabel}</span>
+                        </div>
+                        <p className="text-[11px] font-mono font-extrabold tabular-nums mt-0.5">
+                          {isDone
+                            ? formatShortTime(recorded.punched_at || recorded.original_timestamp)
+                            : isCurrent
+                            ? 'Agora'
+                            : '--:--'}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="relative z-10 text-center py-2">
+              <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 mb-2">
+                <CheckCircle2 size={30} />
+              </div>
+              <h3 className="text-xl font-extrabold text-white tracking-tight">
+                {receipt.entry_type_label} Registrada!
+              </h3>
+              <p className="text-xs text-emerald-200/90 mt-0.5 font-mono">
+                {new Date(receipt.punched_at).toLocaleTimeString('pt-BR')} ·{' '}
+                {receipt.offline_queued ? 'Salva na Fila Offline' : `NSR ${String(receipt.nsr).padStart(9, '0')}`}
+              </p>
+            </div>
+          )}
         </div>
 
-        <div className="p-6 space-y-5 overflow-y-auto">
+        {/* ━━━━ CORPO DO MODAL ━━━━ */}
+        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto bg-white">
           {pendingOfflineCount > 0 && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between text-xs text-amber-900">
+            <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-900">
               <span className="flex items-center gap-1.5 font-semibold">
-                <WifiOff size={15} /> {pendingOfflineCount} batida(s) na fila offline
+                <WifiOff size={15} className="shrink-0" /> {pendingOfflineCount} batida(s) aguardando sincronização
               </span>
-              <button onClick={handleSyncOfflineNow} className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold">
+              <button
+                type="button"
+                onClick={handleSyncOfflineNow}
+                className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer shrink-0"
+              >
                 Sincronizar
               </button>
             </div>
@@ -351,123 +580,147 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
 
           {!receipt ? (
             <>
-              <div className="text-center bg-slate-50 border border-slate-100 rounded-2xl p-4">
-                <div className="text-4xl font-black font-mono text-slate-900 flex justify-center items-baseline gap-1">
-                  <span>{formattedHours}</span>:<span>{formattedMinutes}</span>:
-                  <span className="text-xl text-slate-400">{formattedSeconds}</span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1 flex items-center justify-center gap-1">
-                  <ShieldCheck size={13} className="text-emerald-500" />
-                  Validação server-side de contrato, debounce 60s e precisão GPS
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs px-3 py-2 bg-slate-50 rounded-xl border border-slate-100">
-                  <span className="text-slate-600 flex items-center gap-1.5 font-medium">
-                    <Navigation size={14} className={geoState.latitude ? 'text-primary-600' : 'text-slate-400'} />
-                    {geoState.loading
-                      ? 'Obtendo GPS...'
-                      : geoState.latitude
-                        ? `GPS ±${geoState.accuracy}m (${workplaces.length} local(is))`
-                        : geoState.error || 'Sem GPS'}
-                  </span>
-                  {geofenceResult && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        geofenceResult.isAllowed ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
+              {/* Bloco de Localização & Cerca Eletrônica */}
+              <div
+                className={`rounded-2xl border p-3.5 space-y-2 transition-colors ${
+                  waiting
+                    ? 'bg-slate-50 border-slate-200'
+                    : blocked
+                    ? 'bg-rose-50/70 border-rose-200'
+                    : 'bg-emerald-50/60 border-emerald-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                        waiting
+                          ? 'bg-slate-200/80 text-slate-600'
+                          : blocked
+                          ? 'bg-rose-100 text-rose-600'
+                          : 'bg-emerald-100 text-emerald-700'
                       }`}
                     >
-                      {geofenceResult.status}
-                    </span>
-                  )}
+                      {waiting ? (
+                        <Loader2 size={15} className="animate-spin" />
+                      ) : (
+                        <Navigation size={15} />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-800 truncate">
+                        {geoState.loading
+                          ? 'Obtendo localização GPS...'
+                          : geoState.latitude
+                          ? `GPS Ativo · Precisão ±${geoState.accuracy}m`
+                          : geoState.error || 'GPS indisponível'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {geofenceResult?.message ||
+                          (workplaces.length > 0
+                            ? `${workplaces.length} local(is) autorizado(s) para marcação`
+                            : 'Validando cerca eletrônica...')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={requestGpsLocation}
+                    disabled={geoState.loading}
+                    title="Atualizar GPS"
+                    className="p-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    <RefreshCw size={14} className={geoState.loading ? 'animate-spin' : ''} />
+                  </button>
                 </div>
+
                 {geofenceResult && (
-                  <p className="text-[11px] text-slate-500 px-1 flex items-center gap-1">
-                    <MapPin size={12} /> {geofenceResult.message}
-                  </p>
+                  <div className="flex items-center justify-between pt-1.5 border-t border-black/5 text-[11px]">
+                    <span className="flex items-center gap-1 text-slate-600 font-medium">
+                      <ShieldCheck size={13} className={blocked ? 'text-rose-500' : 'text-emerald-600'} />
+                      {blocked ? 'Libere a permissão de GPS no navegador' : 'Pronto para registrar com validade legal'}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                        geofenceResult.isAllowed
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-rose-100 text-rose-700'
+                      }`}
+                    >
+                      {geofenceResult.isAllowed ? 'LIBERADO' : 'BLOQUEADO'}
+                    </span>
+                  </div>
                 )}
               </div>
 
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2 block">
-                  Tipo de Marcação
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: 'ENTRY', label: 'Entrada' },
-                    { id: 'INTERVAL_START', label: 'Saída Almoço' },
-                    { id: 'INTERVAL_END', label: 'Retorno Almoço' },
-                    { id: 'EXIT', label: 'Saída' },
-                  ].map((btn) => (
-                    <button
-                      key={btn.id}
-                      type="button"
-                      onClick={() => setEntryType(btn.id as any)}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-bold border ${
-                        entryType === btn.id
-                          ? 'bg-primary-50 border-primary-500 text-primary-700'
-                          : 'bg-white border-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {btn.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               {selfieConsentActive && (
-                <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2">
+                <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-2xl space-y-2">
                   <label className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
                     <Camera size={14} /> Selfie Opcional (Consentimento LGPD Ativo)
                   </label>
-                  <input type="file" accept="image/*" capture="user" onChange={handleSelfieSelected} className="text-xs w-full" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="user"
+                    onChange={handleSelfieSelected}
+                    className="text-xs w-full text-slate-700"
+                  />
                 </div>
               )}
 
-              {(() => {
-                const blocked = geofenceResult ? !geofenceResult.isAllowed : false;
-                const waiting = geoState.loading || geofenceLoading;
-                return (
-                  <button
-                    onClick={handleRegisterPunch}
-                    disabled={loading || blocked || waiting}
-                    className={`w-full py-3.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 ${
-                      blocked
-                        ? 'bg-rose-100 text-rose-700 cursor-not-allowed'
-                        : 'bg-gradient-to-r from-primary-600 to-indigo-600 text-white shadow-lg disabled:opacity-50'
-                    }`}
-                  >
-                    {loading ? (
-                      <>
-                        <Loader2 size={18} className="animate-spin" /> Registrando...
-                      </>
-                    ) : waiting ? (
-                      <>
-                        <Loader2 size={18} className="animate-spin" /> Validando GPS...
-                      </>
-                    ) : blocked ? (
-                      <>
-                        <ShieldAlert size={18} /> Bloqueado pela Cerca / Anti-Spoofing
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle2 size={18} /> Confirmar ({getEntryLabel(entryType)})
-                      </>
-                    )}
-                  </button>
-                );
-              })()}
+              {/* Botão Principal Único (Sem seleção manual de tipo) */}
+              <button
+                type="button"
+                onClick={handleRegisterPunch}
+                disabled={loading || blocked || waiting}
+                className={`w-full py-4 px-5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2.5 transition-all active:scale-[0.98] ${
+                  blocked
+                    ? 'bg-rose-100 text-rose-700 border border-rose-200 cursor-not-allowed'
+                    : waiting
+                    ? 'bg-slate-200 text-slate-500 cursor-wait'
+                    : `bg-gradient-to-r ${themeStyles.cta} text-white shadow-xl cursor-pointer`
+                }`}
+              >
+                {loading ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" /> Registrando {nextStep.label}...
+                  </>
+                ) : waiting ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" /> Validando GPS e Contrato...
+                  </>
+                ) : blocked ? (
+                  <>
+                    <ShieldAlert size={18} /> Cerca Eletrônica / GPS Obrigatório
+                  </>
+                ) : (
+                  <>
+                    {getStepIcon(nextStep, 18)}
+                    <span>
+                      Registrar {nextStep.order}ª Batida · {nextStep.label}
+                    </span>
+                  </>
+                )}
+              </button>
+
+              <p className="text-[11px] text-center text-slate-400 flex items-center justify-center gap-1.5">
+                <Sparkles size={12} className="text-primary-500" />
+                Debounce 60s · Assinatura SHA-256 · Comprovante REP-P imediato
+              </p>
             </>
           ) : (
             <div className="space-y-4">
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2 font-mono text-[11px]">
                 <div className="text-center border-b border-slate-200 pb-2">
-                  <p className="font-bold text-xs">COMPROVANTE REP-P · PORTARIA MTP 671/2021</p>
+                  <p className="font-bold text-xs text-slate-800">COMPROVANTE REP-P · PORTARIA MTP 671/2021</p>
                 </div>
                 <p>EMPREGADOR: {companyName} ({companyCnpj})</p>
                 <p>EMPREGADO: {workerName} ({workerCpf})</p>
-                <p className="font-bold text-primary-700">TIPO: {receipt.entry_type_label}</p>
+                <p className="font-bold text-primary-700">
+                  MARCAÇÃO: {receipt.sequence_index ? `${receipt.sequence_index}ª Batida · ` : ''}
+                  {receipt.entry_type_label}
+                </p>
                 <p>DATA/HORA: {new Date(receipt.punched_at).toLocaleString('pt-BR')}</p>
                 <p>NSR: {receipt.offline_queued ? 'PENDENTE (OFFLINE PWA)' : String(receipt.nsr).padStart(9, '0')}</p>
                 <p>RECIBO: {receipt.receipt_code}</p>
@@ -475,33 +728,39 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
 
                 {receipt.qr_code_data_url ? (
                   <div className="pt-2 flex flex-col items-center">
-                    <img src={receipt.qr_code_data_url} alt="QR Code Verificação REP-P" className="w-32 h-32 rounded-lg border" />
+                    <img
+                      src={receipt.qr_code_data_url}
+                      alt="QR Code Verificação REP-P"
+                      className="w-32 h-32 rounded-xl border border-slate-200 bg-white p-1"
+                    />
                     <a
                       href={`/verificar-ponto/${receipt.receipt_code}`}
                       target="_blank"
                       rel="noreferrer"
-                      className="mt-1 text-[10px] text-blue-600 font-sans font-semibold hover:underline flex items-center gap-1"
+                      className="mt-1.5 text-[11px] text-primary-600 font-sans font-bold hover:underline flex items-center gap-1"
                     >
-                      Conferência Pública (Sem CPF na URL) <ExternalLink size={11} />
+                      Conferência Pública REP-P <ExternalLink size={11} />
                     </a>
                   </div>
                 ) : (
-                  <div className="p-2 bg-amber-100 rounded text-amber-900 font-sans text-[11px] flex items-center gap-1.5">
+                  <div className="p-2.5 bg-amber-100 rounded-xl text-amber-900 font-sans text-[11px] flex items-center gap-1.5">
                     <AlertTriangle size={14} /> Comprovante definitivo com QR Code será emitido ao sincronizar.
                   </div>
                 )}
               </div>
 
-              <div className="flex gap-2">
+              <div className="flex gap-2.5">
                 <button
+                  type="button"
                   onClick={() => window.print()}
-                  className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5"
+                  className="flex-1 py-3 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Download size={15} /> Imprimir
                 </button>
                 <button
+                  type="button"
                   onClick={onClose}
-                  className="flex-1 py-2.5 px-4 rounded-xl bg-primary-600 text-white font-bold text-xs"
+                  className="flex-1 py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs cursor-pointer"
                 >
                   Concluir
                 </button>
@@ -510,7 +769,8 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 

@@ -2039,10 +2039,25 @@ e comprova a idoneidade jurídica do controle de jornada por REP-P.
                                     }`}
                                     title={
                                       p.is_shifted
-                                        ? `Batida alocada na jornada de ${day.date} (original: ${p.original_date} às ${p.time}) · Clique para desfazer`
-                                        : `NSR: ${p.nsr || '—'} · Origem: ${p.source} · Clique para alocar no encerramento da jornada do dia anterior`
+                                        ? `${p.sequence_index ? `${p.sequence_index}ª Batida (${p.sequence_label}) · ` : ''}Alocada na jornada de ${day.date} (original: ${p.original_date} às ${p.time}) · Clique para desfazer`
+                                        : `${p.sequence_index ? `${p.sequence_index}ª Batida · ${p.sequence_label} · ` : ''}NSR: ${p.nsr || '—'} · Origem: ${p.source} · Clique para alocar no encerramento da jornada do dia anterior`
                                     }
                                   >
+                                    {p.sequence_short_label && (
+                                      <span
+                                        className={`text-[9px] px-1.5 py-0.5 rounded font-sans font-extrabold uppercase tracking-wide ${
+                                          p.sequence_index === 1
+                                            ? 'bg-emerald-500/20 text-emerald-300'
+                                            : p.sequence_index === 2
+                                            ? 'bg-amber-500/20 text-amber-300'
+                                            : p.sequence_index === 3
+                                            ? 'bg-sky-500/20 text-sky-300'
+                                            : 'bg-violet-500/20 text-violet-300'
+                                        }`}
+                                      >
+                                        {p.sequence_short_label}
+                                      </span>
+                                    )}
                                     <span>{p.time}</span>
                                     {p.is_shifted && (
                                       <span className="text-[9px] bg-indigo-500 text-white px-1 py-0.2 rounded font-sans font-bold flex items-center gap-0.5" title="Alocada no dia anterior">

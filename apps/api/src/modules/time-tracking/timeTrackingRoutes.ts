@@ -29,7 +29,7 @@ const enterprisePunchSchema = z.object({
   workerId: z.string().uuid().optional(),
   punchType: z
     .enum(['ENTRY', 'INTERVAL_START', 'INTERVAL_END', 'EXIT', 'IN', 'BREAK_START', 'BREAK_END', 'OUT'])
-    .default('ENTRY'),
+    .optional(),
   latitude: z.number().min(-90).max(90).optional().nullable(),
   longitude: z.number().min(-180).max(180).optional().nullable(),
   accuracy: z.number().min(0).optional().nullable(),
@@ -117,6 +117,30 @@ function getPunchTypePtBr(punchType: string): string {
   }
 }
 
+/**
+ * Sequência automática determinística (server-side) das marcações no dia civil:
+ * 0 -> 1ª batida: ENTRY (Entrada)
+ * 1 -> 2ª batida: INTERVAL_START (Saída Almoço)
+ * 2 -> 3ª batida: INTERVAL_END (Retorno Almoço)
+ * 3 -> 4ª batida: EXIT (Saída)
+ * 4+ -> alterna ENTRY (Entrada Extra) e EXIT (Saída Extra) por paridade
+ */
+function resolveSequentialPunchType(existingTodayCount: number): 'ENTRY' | 'INTERVAL_START' | 'INTERVAL_END' | 'EXIT' {
+  if (existingTodayCount === 0) return 'ENTRY';
+  if (existingTodayCount === 1) return 'INTERVAL_START';
+  if (existingTodayCount === 2) return 'INTERVAL_END';
+  if (existingTodayCount === 3) return 'EXIT';
+  return existingTodayCount % 2 === 0 ? 'ENTRY' : 'EXIT';
+}
+
+function getSequentialPunchLabel(sequenceNumber: number): string {
+  if (sequenceNumber === 1) return 'Entrada';
+  if (sequenceNumber === 2) return 'Saída Almoço';
+  if (sequenceNumber === 3) return 'Retorno Almoço';
+  if (sequenceNumber === 4) return 'Saída';
+  return sequenceNumber % 2 === 1 ? 'Entrada Extra' : 'Saída Extra';
+}
+
 function extractClientIp(request: any): string | null {
   const xff = request.headers?.['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
@@ -150,7 +174,6 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
     const tenantId = request.user!.tenant_id!;
     const userId = request.user!.sub;
     const role = request.user!.role;
-    const normPunchType = normalizePunchType(payload.punchType);
     const clientIp = extractClientIp(request);
 
     // Prepara buffer da selfie se enviada (antes de entrar na transação do banco)
@@ -405,6 +428,25 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
         .update(`${tenantId}:${contract.id}:${nextNsr}:${effectiveTimestamp.toISOString()}:${receiptCode}`)
         .digest('hex');
 
+      // 9.1 Determina automaticamente o tipo sequencial da batida no dia civil (fuso da empresa)
+      const tzRes = await client.query(
+        `SELECT timezone FROM public.tenant_settings WHERE tenant_id = $1::uuid LIMIT 1;`,
+        [tenantId]
+      );
+      const timeZone = tzRes.rows[0]?.timezone || 'America/Sao_Paulo';
+
+      const todayCountRes = await client.query(
+        `SELECT COUNT(*)::int AS cnt
+         FROM public.time_punch_records
+         WHERE tenant_id = $1::uuid
+           AND contract_id = $2::uuid
+           AND (punched_at AT TIME ZONE $3)::date = ($4::timestamptz AT TIME ZONE $3)::date;`,
+        [tenantId, contract.id, timeZone, effectiveTimestamp.toISOString()]
+      );
+      const existingTodayCount = Number(todayCountRes.rows[0]?.cnt ?? 0);
+      const resolvedPunchType = resolveSequentialPunchType(existingTodayCount);
+      const sequenceIndex = existingTodayCount + 1;
+
       const { rows: insertedRows } = await client.query(
         `INSERT INTO public.time_punch_records (
            tenant_id, company_id, contract_id, worker_id, device_id, workplace_id,
@@ -433,7 +475,7 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
           effectiveTimestamp.toISOString(),
           payload.deviceTimestamp ? new Date(payload.deviceTimestamp).toISOString() : effectiveTimestamp.toISOString(),
           payload.syncOrigin || 'ONLINE_API',
-          normPunchType,
+          resolvedPunchType,
           payload.latitude ?? null,
           payload.longitude ?? null,
           payload.accuracy ?? null,
@@ -451,20 +493,22 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
         ]
       );
 
-      return { duplicate: false, record: insertedRows[0], geoEval };
+      return { duplicate: false, record: insertedRows[0], geoEval, sequenceIndex };
     });
 
     const rec = dbRes.record;
     const basePublic = env.APP_PUBLIC_URL.replace(/\/+$/, '');
     const verificationUrl = `${basePublic}/verificar-ponto/${rec.receipt_code || rec.id}`;
     const qrCodeDataUrl = await QRCode.toDataURL(verificationUrl, { margin: 1, width: 220 });
+    const seqIdx = (dbRes as any).sequenceIndex as number | undefined;
 
     return {
       duplicate: dbRes.duplicate,
       data: {
         ...rec,
         punch_id: rec.id,
-        entry_type_label: getPunchTypePtBr(rec.punch_type),
+        sequence_index: seqIdx || null,
+        entry_type_label: seqIdx ? getSequentialPunchLabel(seqIdx) : getPunchTypePtBr(rec.punch_type),
         verification_url: verificationUrl,
         qr_code_data_url: qrCodeDataUrl,
       },
@@ -643,7 +687,11 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
                   tpr.fraud_flags, tpr.ip_address, tpr.receipt_code, tpr.selfie_file_id,
                   w.full_name AS worker_name, c.registration_number,
                   wp.name AS workplace_name, wp.latitude AS workplace_latitude,
-                  wp.longitude AS workplace_longitude, wp.radius_meters AS workplace_radius_meters
+                  wp.longitude AS workplace_longitude, wp.radius_meters AS workplace_radius_meters,
+                  ROW_NUMBER() OVER (
+                    PARTITION BY tpr.contract_id, (tpr.punched_at AT TIME ZONE 'America/Sao_Paulo')::date
+                    ORDER BY tpr.punched_at ASC, tpr.id ASC
+                  )::int AS daily_sequence
            FROM public.time_punch_records tpr
            LEFT JOIN public.contracts c ON c.id = tpr.contract_id
            LEFT JOIN public.workers w ON w.id = tpr.worker_id
@@ -670,13 +718,17 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
             query.onlyFlagged === 'true',
           ]
         );
-        return list.map((r: any) => ({
-          ...r,
-          entry_type_label: getPunchTypePtBr(r.punch_type),
-          selfie_signed_url: r.selfie_file_id
-            ? storageService.generateSignedDownloadUrl(r.selfie_file_id, 600, true)
-            : null,
-        }));
+        return list.map((r: any) => {
+          const seq = Number(r.daily_sequence || 0);
+          return {
+            ...r,
+            sequence_index: seq || null,
+            entry_type_label: seq > 0 ? `${seq}ª · ${getSequentialPunchLabel(seq)}` : getPunchTypePtBr(r.punch_type),
+            selfie_signed_url: r.selfie_file_id
+              ? storageService.generateSignedDownloadUrl(r.selfie_file_id, 600, true)
+              : null,
+          };
+        });
       });
 
       return reply.send({ success: true, data: rows });
