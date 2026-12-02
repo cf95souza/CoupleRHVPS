@@ -1289,28 +1289,28 @@ export default function () {
                   <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Total Proventos (Bruto)</p>
                     <p className="text-xl font-bold font-mono text-slate-900 mt-1">
-                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (p.total_earnings || 0), 0))}
+                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (Number(p.total_earnings) || 0), 0))}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">{filteredPayslips.length} contratos processados</p>
                   </div>
                   <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600">Total Descontos</p>
                     <p className="text-xl font-bold font-mono text-slate-900 mt-1">
-                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (p.total_deductions || 0), 0))}
+                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (Number(p.total_deductions) || 0), 0))}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">INSS, IRRF e deduções</p>
                   </div>
                   <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-primary-600">Total Líquido a Pagar</p>
                     <p className="text-xl font-bold font-mono text-primary-700 mt-1">
-                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (p.net_salary || 0), 0))}
+                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (Number(p.net_salary) || 0), 0))}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">Valor bancário líquido</p>
                   </div>
                   <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">FGTS a Recolher</p>
                     <p className="text-xl font-bold font-mono text-slate-900 mt-1">
-                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (p.fgts_month || 0), 0))}
+                      {formatCurrency(filteredPayslips.reduce((acc, p) => acc + (Number(p.fgts_month) || 0), 0))}
                     </p>
                     <p className="text-[11px] text-slate-500 mt-0.5">Guia FGTS Digital</p>
                   </div>
@@ -1329,7 +1329,7 @@ export default function () {
                       Total Líquido da Folha:{" "}
                       <span className="text-primary-700">
                         {formatCurrency(
-                          filteredPayslips.reduce((acc, p) => acc + p.net_salary, 0),
+                          filteredPayslips.reduce((acc, p) => acc + (Number(p.net_salary) || 0), 0),
                         )}
                       </span>
                     </div>
@@ -1467,12 +1467,18 @@ export default function () {
                                         </td>
                                         <td className="px-4 py-2 text-right text-emerald-700">
                                           {item.type === "EARNING"
-                                            ? formatCurrency(item.amount)
+                                            ? formatCurrency(Number(item.amount) || 0)
+                                            : item.type !== "DEDUCTION" && Number(item.amount) > 0
+                                            ? (
+                                                <span className="text-xs text-slate-400" title="Rubrica informativa / base (não soma no líquido)">
+                                                  Info: {formatCurrency(Number(item.amount) || 0)}
+                                                </span>
+                                              )
                                             : ""}
                                         </td>
                                         <td className="px-4 py-2 text-right text-rose-700">
                                           {item.type === "DEDUCTION"
-                                            ? formatCurrency(item.amount)
+                                            ? formatCurrency(Number(item.amount) || 0)
                                             : ""}
                                         </td>
                                       </tr>
