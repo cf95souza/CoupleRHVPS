@@ -1796,3 +1796,15 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
 - **Data Bridge (`apps/api/src/modules/data/dataBridgeRoutes.ts`)**:
   - Inclusão de `GLOBAL_TABLES_WITHOUT_TENANT` (`legal_versions`, `general_legal_parameters`, `inss_parameters`, `irrf_parameters`, `permissions`, `role_permissions`) evitando injeção indevida de `tenant_id` em tabelas globais e aplicando verificação server-side de permissão `manage_legal_parameters` em `POST`, `PATCH` e `DELETE`.
 - **PWA (`apps/web/index.html`)**: Adicionada meta tag padrão `<meta name="mobile-web-app-capable" content="yes" />` eliminando o aviso de depreciação no console do Chrome.
+
+
+
+---
+
+### 47.14 Responsividade e Hierarquia Visual dos Cards KPI em Gestão de Ponto Eletrônico (`TimeManagement.tsx` — 02/12/2026)
+
+- **Cards KPI da aba Visão Geral (`apps/web/src/pages/TimeTracking/TimeManagement.tsx`)**:
+  - Grid migrado de `grid-cols-1 md:grid-cols-4` para `grid-cols-1 sm:grid-cols-2 xl:grid-cols-4` (2x2 confortável em tablets e notebooks compactos, 4 em linha em telas largas), alinhado aos cards de acesso rápido abaixo.
+  - Layout interno reestruturado para hierarquia vertical limpa (`título + ícone compacto no topo`, `métrica tabular-nums em destaque` no centro e `rodapé separado com status + seta discreta`), com `min-w-0` e `truncate`, eliminando cortes de texto (`INCONSISTÊNCI...`, `Marcações ímpare...`).
+  - Os 4 KPIs passaram a ser interativos (botões navegando diretamente para as abas `Dispositivos & Relógios`, `Tratamento & Inconsistências`, `Central de Aprovações` e `Importação AFD`).
+- **Botões do cabeçalho**: Adicionado `whitespace-nowrap shrink-0` em `Atualizar` e `Espelho & Fechamento` evitando quebra em 2 linhas no tablet.

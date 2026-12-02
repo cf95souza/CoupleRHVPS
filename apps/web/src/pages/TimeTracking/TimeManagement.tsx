@@ -1063,23 +1063,23 @@ e comprova a idoneidade jurídica do controle de jornada por REP-P.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             onClick={() => initTenantAndLoad()}
             disabled={loading}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap"
             title="Atualizar dados"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 shrink-0 ${loading ? 'animate-spin' : ''}`} />
             Atualizar
           </button>
           <a
             href="/ponto/espelho"
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-primary-600 hover:bg-primary-700 rounded-xl shadow-sm transition"
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-primary-600 hover:bg-primary-700 rounded-xl shadow-sm transition whitespace-nowrap"
           >
-            <Clock className="w-4 h-4" />
+            <Clock className="w-4 h-4 shrink-0" />
             Espelho & Fechamento
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-4 h-4 shrink-0" />
           </a>
         </div>
       </div>
@@ -1190,62 +1190,121 @@ e comprova a idoneidade jurídica do controle de jornada por REP-P.
       {/* ================================================================== */}
       {/* ABA 1: VISÃO GERAL */}
       {/* ================================================================== */}
-      {activeTab === 'overview' && (
+      {activeTab === 'overview' && (() => {
+        const activeDevicesCount = devices.filter((d) => d.status === 'ACTIVE').length;
+        const inconsistentCount = dailySummaries.filter((s) => s.status === 'INCONSISTENT').length;
+
+        return (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
-                <Server className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-xs text-slate-500 uppercase tracking-wider font-bold">Dispositivos / REPs</p>
-                <h3 className="text-2xl font-black text-slate-900">{devices.length}</h3>
-                <p className="text-xs text-emerald-600 font-medium">
-                  {devices.filter((d) => d.status === 'ACTIVE').length} ativos e monitorados
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('devices')}
+              className="group text-left bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm hover:border-blue-300 hover:shadow-md transition-all duration-150 flex flex-col justify-between min-w-0 cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-3 w-full">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 leading-snug">
+                  Dispositivos / REPs
                 </p>
+                <span className="p-2 bg-blue-50 text-blue-600 rounded-xl shrink-0 group-hover:bg-blue-100 transition-colors">
+                  <Server className="w-5 h-5" />
+                </span>
               </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-xs text-slate-500 uppercase tracking-wider font-bold">Inconsistências</p>
-                <h3 className="text-2xl font-black text-slate-900">
-                  {dailySummaries.filter((s) => s.status === 'INCONSISTENT').length}
+              <div className="mt-3 flex items-baseline gap-2">
+                <h3 className="text-3xl font-extrabold tracking-tight text-slate-900 tabular-nums">
+                  {devices.length}
                 </h3>
-                <p className="text-xs text-slate-500">Marcações ímpares e desvios</p>
               </div>
-            </div>
+              <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 w-full">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                  {activeDevicesCount} {activeDevicesCount === 1 ? 'ativo e monitorado' : 'ativos e monitorados'}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all shrink-0" />
+              </div>
+            </button>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-rose-50 text-rose-600 rounded-xl">
-                <Clock className="w-6 h-6" />
-              </div>
-              <div>
-                <p className="text-xs text-slate-500 uppercase tracking-wider font-bold">Aprovações Pendentes</p>
-                <h3 className="text-2xl font-black text-slate-900">{pendingApprovals.totalCount}</h3>
-                <p className="text-xs text-rose-600 font-medium">
-                  {pendingApprovals.adjustments.length} ajustes + {pendingApprovals.contests.length} contestações
+            <button
+              type="button"
+              onClick={() => setActiveTab('treatment')}
+              className="group text-left bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm hover:border-amber-300 hover:shadow-md transition-all duration-150 flex flex-col justify-between min-w-0 cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-3 w-full">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 leading-snug">
+                  Inconsistências
                 </p>
+                <span className="p-2 bg-amber-50 text-amber-600 rounded-xl shrink-0 group-hover:bg-amber-100 transition-colors">
+                  <AlertTriangle className="w-5 h-5" />
+                </span>
               </div>
-            </div>
+              <div className="mt-3 flex items-baseline gap-2">
+                <h3 className="text-3xl font-extrabold tracking-tight text-slate-900 tabular-nums">
+                  {inconsistentCount}
+                </h3>
+              </div>
+              <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 w-full">
+                <span className={`text-xs font-medium truncate ${inconsistentCount > 0 ? 'text-amber-700' : 'text-slate-500'}`}>
+                  Marcações ímpares e desvios
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-amber-600 group-hover:translate-x-0.5 transition-all shrink-0" />
+              </div>
+            </button>
 
-            <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex items-center gap-4">
-              <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
-                <FolderInput className="w-6 h-6" />
+            <button
+              type="button"
+              onClick={() => setActiveTab('approvals')}
+              className="group text-left bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm hover:border-rose-300 hover:shadow-md transition-all duration-150 flex flex-col justify-between min-w-0 cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-3 w-full">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 leading-snug">
+                  Aprovações Pendentes
+                </p>
+                <span className="p-2 bg-rose-50 text-rose-600 rounded-xl shrink-0 group-hover:bg-rose-100 transition-colors">
+                  <Clock className="w-5 h-5" />
+                </span>
               </div>
-              <div>
-                <p className="text-xs text-slate-500 uppercase tracking-wider font-bold">Arquivos AFD</p>
-                <h3 className="text-2xl font-black text-slate-900">{afdFiles.length}</h3>
-                <p className="text-xs text-emerald-600 font-medium">Portaria MTP 671/2021</p>
+              <div className="mt-3 flex items-baseline gap-2">
+                <h3 className="text-3xl font-extrabold tracking-tight text-slate-900 tabular-nums">
+                  {pendingApprovals.totalCount}
+                </h3>
               </div>
-            </div>
+              <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 w-full">
+                <span className={`text-xs font-medium truncate ${pendingApprovals.totalCount > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
+                  {pendingApprovals.adjustments.length} ajustes · {pendingApprovals.contests.length} contestações
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-rose-600 group-hover:translate-x-0.5 transition-all shrink-0" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('afd')}
+              className="group text-left bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm hover:border-emerald-300 hover:shadow-md transition-all duration-150 flex flex-col justify-between min-w-0 cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-3 w-full">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 leading-snug">
+                  Arquivos AFD
+                </p>
+                <span className="p-2 bg-emerald-50 text-emerald-600 rounded-xl shrink-0 group-hover:bg-emerald-100 transition-colors">
+                  <FolderInput className="w-5 h-5" />
+                </span>
+              </div>
+              <div className="mt-3 flex items-baseline gap-2">
+                <h3 className="text-3xl font-extrabold tracking-tight text-slate-900 tabular-nums">
+                  {afdFiles.length}
+                </h3>
+              </div>
+              <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 w-full">
+                <span className="text-xs font-medium text-emerald-700 truncate">
+                  Portaria MTP 671/2021
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-emerald-600 group-hover:translate-x-0.5 transition-all shrink-0" />
+              </div>
+            </button>
           </div>
 
           {/* Cards de Acesso Rápido às Rotinas */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="p-2.5 w-fit bg-primary-50 text-primary-600 rounded-xl mb-3">
@@ -1339,7 +1398,8 @@ e comprova a idoneidade jurídica do controle de jornada por REP-P.
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ================================================================== */}
       {/* ABA 2: DISPOSITIVOS & RELÓGIOS (REP) */}
