@@ -3,7 +3,9 @@ import { authenticate } from '../auth/authMiddleware.js';
 
 // Mapeamento de nomes de tabelas legadas/aliases para os nomes reais no PostgreSQL 17
 const TABLE_ALIASES: Record<string, string> = {
+  people: 'workers',
   employment_contracts: 'contracts',
+  employee_scales: 'contract_work_shifts',
   time_daily_summary: 'time_punch_daily_summaries',
   payroll_rubrics: 'rubrics',
   work_schedules: 'work_shifts',
@@ -26,6 +28,7 @@ const ALLOWED_TABLES = new Set([
   'holidays',
   'workers',
   'contracts',
+  'contract_work_shifts',
   'dependents',
   'leaves',
   'vacation_periods',
@@ -227,6 +230,18 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
 
     if (hasWildcard || selectColumns.length === 0) {
       selectColumns.unshift('"root".*');
+      if (resolvedTable === 'workers') {
+        selectColumns.push(
+          `(SELECT ct.registration_number FROM public.contracts ct WHERE ct.worker_id = "root".id ORDER BY ct.admission_date DESC LIMIT 1) AS esocial_matricula`,
+          `"root".id AS person_id`,
+          `NULLIF(SPLIT_PART(COALESCE("root".bank_agency, ''), '-', 1), '') AS agency`,
+          `NULLIF(SPLIT_PART(COALESCE("root".bank_agency, ''), '-', 2), '') AS agency_digit`,
+          `NULLIF(SPLIT_PART(COALESCE("root".bank_account, ''), '-', 1), '') AS account_number`,
+          `NULLIF(SPLIT_PART(COALESCE("root".bank_account, ''), '-', 2), '') AS account_digit`,
+          `COALESCE("root".bank_account_type, 'CORRENTE') AS account_type`,
+          `"root".pix_key_type AS pix_type`
+        );
+      }
     }
 
     // Identifica e constrói subqueries JSON para relações embutidas conhecidas solicitadas no select
@@ -248,11 +263,47 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     if (lowerSelect.includes('people') && !lowerSelect.includes('workers(')) {
       if (resolvedTable === 'workers') {
         selectColumns.push(
-          `json_build_object('id', "root".id, 'full_name', "root".full_name, 'cpf', "root".cpf, 'email', "root".email, 'phone', "root".phone) AS people`
+          `json_build_object(
+            'id', "root".id,
+            'full_name', "root".full_name,
+            'social_name', "root".social_name,
+            'cpf', "root".cpf,
+            'rg', "root".rg,
+            'birth_date', to_char("root".birth_date, 'YYYY-MM-DD'),
+            'gender', "root".gender,
+            'zip_code', "root".address_zip,
+            'street', "root".address_street,
+            'number', "root".address_number,
+            'complement', "root".address_complement,
+            'neighborhood', "root".address_district,
+            'city', "root".address_city,
+            'state', "root".address_state,
+            'country', COALESCE("root".country, 'Brasil'),
+            'reference_point', "root".reference_point,
+            'residence_type', "root".residence_type,
+            'email', "root".email,
+            'corporate_email', "root".corporate_email,
+            'phone', "root".phone,
+            'mobile', COALESCE("root".mobile, "root".phone),
+            'emergency_contact_name', "root".emergency_contact_name,
+            'emergency_contact_phone', "root".emergency_contact_phone,
+            'emergency_contact_relation', "root".emergency_contact_relation
+          ) AS people`
         );
       } else {
         selectColumns.push(
-          `(SELECT json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf, 'email', w.email, 'phone', w.phone)
+          `(SELECT json_build_object(
+              'id', w.id,
+              'full_name', w.full_name,
+              'social_name', w.social_name,
+              'cpf', w.cpf,
+              'rg', w.rg,
+              'birth_date', to_char(w.birth_date, 'YYYY-MM-DD'),
+              'gender', w.gender,
+              'email', w.email,
+              'phone', w.phone,
+              'mobile', COALESCE(w.mobile, w.phone)
+            )
             FROM public.workers w
             WHERE w.id = COALESCE(
               (to_jsonb("root".*) ->> 'worker_id')::uuid,
@@ -271,7 +322,7 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
             'cpf', w.cpf,
             'person_id', w.id,
             'esocial_matricula', (SELECT ct.registration_number FROM public.contracts ct WHERE ct.worker_id = w.id ORDER BY ct.admission_date DESC LIMIT 1),
-            'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf, 'email', w.email, 'phone', w.phone)
+            'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf, 'email', w.email, 'phone', w.phone, 'mobile', COALESCE(w.mobile, w.phone))
           )
           FROM public.workers w
           WHERE w.id = COALESCE(
@@ -288,12 +339,59 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
           `(SELECT COALESCE(json_agg(json_build_object(
               'id', ct.id,
               'company_id', ct.company_id,
-              'status', ct.status,
+              'establishment_id', ct.establishment_id,
+              'workplace_id', ct.workplace_id,
+              'department_id', ct.department_id,
+              'sector_id', ct.sector_id,
+              'cost_center_id', ct.cost_center_id,
+              'position_id', ct.position_id,
+              'contract_type_id', ct.contract_type_id,
+              'work_schedule_id', (SELECT cws.work_shift_id FROM public.contract_work_shifts cws WHERE cws.contract_id = ct.id ORDER BY cws.valid_from DESC LIMIT 1),
+              'registration_number', ct.registration_number,
+              'admission_date', to_char(ct.admission_date, 'YYYY-MM-DD'),
+              'termination_date', to_char(ct.termination_date, 'YYYY-MM-DD'),
+              'base_salary', ct.base_salary,
+              'monthly_hours', ct.monthly_hours,
+              'weekly_hours', ct.weekly_hours,
+              'regime', ct.regime,
               'overtime_regime', ct.overtime_regime,
-              'positions', (SELECT json_build_object('id', pos.id, 'title', pos.title) FROM public.positions pos WHERE pos.id = ct.position_id),
-              'departments', (SELECT json_build_object('id', dep.id, 'name', dep.name) FROM public.departments dep WHERE dep.id = ct.department_id)
-            )), '[]'::json)
-            FROM public.contracts ct WHERE ct.worker_id = "root".id) AS employment_contracts`
+              'is_telework', ct.is_telework,
+              'receives_advance', ct.receives_advance,
+              'status', ct.status,
+              'companies', (SELECT json_build_object('id', comp.id, 'corporate_name', comp.corporate_name, 'trade_name', comp.trade_name, 'cnpj', comp.cnpj) FROM public.companies comp WHERE comp.id = ct.company_id),
+              'positions', (SELECT json_build_object('id', pos.id, 'title', pos.title, 'cbo', pos.cbo) FROM public.positions pos WHERE pos.id = ct.position_id),
+              'departments', (SELECT json_build_object('id', dep.id, 'name', dep.name, 'code', dep.code) FROM public.departments dep WHERE dep.id = ct.department_id),
+              'employee_scales', (
+                SELECT COALESCE(json_agg(json_build_object(
+                  'id', cws.id,
+                  'contract_id', cws.contract_id,
+                  'work_schedule_id', cws.work_shift_id,
+                  'work_schedule_name', ws.name,
+                  'cycle_type', COALESCE(
+                    NULLIF(cws.cycle_type, ''),
+                    CASE
+                      WHEN ws.shift_type IN ('ROTATING_12X36', 'SHIFT_12X36') THEN '12X36'
+                      WHEN ws.shift_type = 'ROTATING_24X48' THEN '24X48'
+                      ELSE 'WEEKLY'
+                    END
+                  ),
+                  'worked_days', COALESCE(cws.worked_days, CASE WHEN ws.shift_type IN ('ROTATING_12X36', 'SHIFT_12X36') THEN 1 WHEN ws.shift_type = 'ROTATING_6X1' THEN 6 ELSE NULL END),
+                  'free_days', COALESCE(cws.free_days, CASE WHEN ws.shift_type IN ('ROTATING_12X36', 'SHIFT_12X36') THEN 1 WHEN ws.shift_type = 'ROTATING_6X1' THEN 1 ELSE NULL END),
+                  'weekly_schedule', COALESCE(
+                    cws.weekly_schedule,
+                    (SELECT jsonb_agg((elem->>'day')::int ORDER BY (elem->>'day')::int)
+                     FROM jsonb_array_elements(COALESCE(ws.shifts, ws.schedule_data, '[]'::jsonb)) elem
+                     WHERE COALESCE((elem->>'is_working_day')::boolean, false) = true)
+                  ),
+                  'start_date', to_char(cws.valid_from, 'YYYY-MM-DD'),
+                  'end_date', to_char(cws.valid_to, 'YYYY-MM-DD')
+                ) ORDER BY cws.valid_from DESC), '[]'::json)
+                FROM public.contract_work_shifts cws
+                LEFT JOIN public.work_shifts ws ON ws.id = cws.work_shift_id
+                WHERE cws.contract_id = ct.id
+              )
+            ) ORDER BY (ct.status = 'ACTIVE') DESC, ct.admission_date DESC), '[]'::json)
+            FROM public.contracts ct WHERE ct.worker_id = "root".id AND ct.deleted_at IS NULL) AS employment_contracts`
         );
       } else {
         selectColumns.push(
@@ -740,6 +838,67 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
       dataToInsert.variables = JSON.stringify(dataToInsert.variables);
     }
+    if (resolvedTable === 'workers') {
+      const workerColMap: Record<string, string> = {
+        zip_code: 'address_zip',
+        street: 'address_street',
+        number: 'address_number',
+        complement: 'address_complement',
+        neighborhood: 'address_district',
+        city: 'address_city',
+        state: 'address_state',
+        account_type: 'bank_account_type',
+        pix_type: 'pix_key_type',
+      };
+      for (const [legacyKey, targetKey] of Object.entries(workerColMap)) {
+        if (dataToInsert[legacyKey] !== undefined) {
+          if (dataToInsert[targetKey] === undefined) dataToInsert[targetKey] = dataToInsert[legacyKey];
+          delete dataToInsert[legacyKey];
+        }
+      }
+      if (dataToInsert.agency !== undefined) {
+        dataToInsert.bank_agency = dataToInsert.agency_digit
+          ? `${dataToInsert.agency}-${dataToInsert.agency_digit}`
+          : dataToInsert.agency || null;
+        delete dataToInsert.agency;
+        delete dataToInsert.agency_digit;
+      }
+      if (dataToInsert.account_number !== undefined) {
+        dataToInsert.bank_account = dataToInsert.account_digit
+          ? `${dataToInsert.account_number}-${dataToInsert.account_digit}`
+          : dataToInsert.account_number || null;
+        delete dataToInsert.account_number;
+        delete dataToInsert.account_digit;
+      }
+    }
+    if (resolvedTable === 'contract_work_shifts') {
+      if (dataToInsert.work_schedule_id !== undefined) {
+        if (!dataToInsert.work_shift_id) dataToInsert.work_shift_id = dataToInsert.work_schedule_id;
+        delete dataToInsert.work_schedule_id;
+      }
+      if (dataToInsert.start_date !== undefined) {
+        if (!dataToInsert.valid_from) dataToInsert.valid_from = dataToInsert.start_date;
+        delete dataToInsert.start_date;
+      }
+      if (dataToInsert.end_date !== undefined) {
+        if (dataToInsert.valid_to === undefined) dataToInsert.valid_to = dataToInsert.end_date;
+        delete dataToInsert.end_date;
+      }
+      if (Array.isArray(dataToInsert.weekly_schedule)) {
+        dataToInsert.weekly_schedule = JSON.stringify(dataToInsert.weekly_schedule);
+      }
+    }
+    if (resolvedTable === 'contracts') {
+      if (dataToInsert.work_schedule_id !== undefined) {
+        delete dataToInsert.work_schedule_id;
+      }
+      if (dataToInsert.allow_cumulative_hazard_allowances !== undefined) {
+        delete dataToInsert.allow_cumulative_hazard_allowances;
+      }
+      if (!dataToInsert.establishment_id && dataToInsert.company_id) {
+        dataToInsert.establishment_id = dataToInsert.company_id;
+      }
+    }
     const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
     const placeholders = cols.map((_, i) => `$${i + 1}`);
     const vals = cols.map((c) => dataToInsert[c]);
@@ -815,6 +974,67 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
 
     if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
       dataToInsert.variables = JSON.stringify(dataToInsert.variables);
+    }
+    if (resolvedTable === 'workers') {
+      const workerColMap: Record<string, string> = {
+        zip_code: 'address_zip',
+        street: 'address_street',
+        number: 'address_number',
+        complement: 'address_complement',
+        neighborhood: 'address_district',
+        city: 'address_city',
+        state: 'address_state',
+        account_type: 'bank_account_type',
+        pix_type: 'pix_key_type',
+      };
+      for (const [legacyKey, targetKey] of Object.entries(workerColMap)) {
+        if (dataToInsert[legacyKey] !== undefined) {
+          if (dataToInsert[targetKey] === undefined) dataToInsert[targetKey] = dataToInsert[legacyKey];
+          delete dataToInsert[legacyKey];
+        }
+      }
+      if (dataToInsert.agency !== undefined) {
+        dataToInsert.bank_agency = dataToInsert.agency_digit
+          ? `${dataToInsert.agency}-${dataToInsert.agency_digit}`
+          : dataToInsert.agency || null;
+        delete dataToInsert.agency;
+        delete dataToInsert.agency_digit;
+      }
+      if (dataToInsert.account_number !== undefined) {
+        dataToInsert.bank_account = dataToInsert.account_digit
+          ? `${dataToInsert.account_number}-${dataToInsert.account_digit}`
+          : dataToInsert.account_number || null;
+        delete dataToInsert.account_number;
+        delete dataToInsert.account_digit;
+      }
+    }
+    if (resolvedTable === 'contract_work_shifts') {
+      if (dataToInsert.work_schedule_id !== undefined) {
+        if (!dataToInsert.work_shift_id) dataToInsert.work_shift_id = dataToInsert.work_schedule_id;
+        delete dataToInsert.work_schedule_id;
+      }
+      if (dataToInsert.start_date !== undefined) {
+        if (!dataToInsert.valid_from) dataToInsert.valid_from = dataToInsert.start_date;
+        delete dataToInsert.start_date;
+      }
+      if (dataToInsert.end_date !== undefined) {
+        if (dataToInsert.valid_to === undefined) dataToInsert.valid_to = dataToInsert.end_date;
+        delete dataToInsert.end_date;
+      }
+      if (Array.isArray(dataToInsert.weekly_schedule)) {
+        dataToInsert.weekly_schedule = JSON.stringify(dataToInsert.weekly_schedule);
+      }
+    }
+    if (resolvedTable === 'contracts') {
+      if (dataToInsert.work_schedule_id !== undefined) {
+        delete dataToInsert.work_schedule_id;
+      }
+      if (dataToInsert.allow_cumulative_hazard_allowances !== undefined) {
+        delete dataToInsert.allow_cumulative_hazard_allowances;
+      }
+      if (!dataToInsert.establishment_id && dataToInsert.company_id) {
+        dataToInsert.establishment_id = dataToInsert.company_id;
+      }
     }
     const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
     const placeholders = cols.map((_, i) => `$${i + 1}`);
@@ -916,6 +1136,69 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     if (resolvedTable === 'document_templates' && Array.isArray(updateData.variables)) {
       updateData.variables = JSON.stringify(updateData.variables);
     }
+    if (resolvedTable === 'workers') {
+      const workerColMap: Record<string, string> = {
+        zip_code: 'address_zip',
+        street: 'address_street',
+        number: 'address_number',
+        complement: 'address_complement',
+        neighborhood: 'address_district',
+        city: 'address_city',
+        state: 'address_state',
+        account_type: 'bank_account_type',
+        pix_type: 'pix_key_type',
+      };
+      for (const [legacyKey, targetKey] of Object.entries(workerColMap)) {
+        if (updateData[legacyKey] !== undefined) {
+          if (updateData[targetKey] === undefined) updateData[targetKey] = updateData[legacyKey];
+          delete updateData[legacyKey];
+        }
+      }
+      if (updateData.agency !== undefined) {
+        updateData.bank_agency = updateData.agency_digit
+          ? `${updateData.agency}-${updateData.agency_digit}`
+          : updateData.agency || null;
+        delete updateData.agency;
+        delete updateData.agency_digit;
+      }
+      if (updateData.account_number !== undefined) {
+        updateData.bank_account = updateData.account_digit
+          ? `${updateData.account_number}-${updateData.account_digit}`
+          : updateData.account_number || null;
+        delete updateData.account_number;
+        delete updateData.account_digit;
+      }
+      if (updateData.cpf && typeof updateData.cpf === 'string') {
+        updateData.cpf = updateData.cpf.replace(/\D/g, '').slice(0, 11);
+      }
+    }
+    let syncContractShiftId: string | null = null;
+    if (resolvedTable === 'contracts') {
+      if (updateData.work_schedule_id !== undefined) {
+        syncContractShiftId = updateData.work_schedule_id || null;
+        delete updateData.work_schedule_id;
+      }
+      if (updateData.allow_cumulative_hazard_allowances !== undefined) {
+        delete updateData.allow_cumulative_hazard_allowances;
+      }
+    }
+    if (resolvedTable === 'contract_work_shifts') {
+      if (updateData.work_schedule_id !== undefined) {
+        if (!updateData.work_shift_id) updateData.work_shift_id = updateData.work_schedule_id;
+        delete updateData.work_schedule_id;
+      }
+      if (updateData.start_date !== undefined) {
+        if (!updateData.valid_from) updateData.valid_from = updateData.start_date;
+        delete updateData.start_date;
+      }
+      if (updateData.end_date !== undefined) {
+        if (updateData.valid_to === undefined) updateData.valid_to = updateData.end_date;
+        delete updateData.end_date;
+      }
+      if (Array.isArray(updateData.weekly_schedule)) {
+        updateData.weekly_schedule = JSON.stringify(updateData.weekly_schedule);
+      }
+    }
 
     const setClauses: string[] = [];
     const values: any[] = [];
@@ -950,6 +1233,14 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     try {
       const updated = await request.withContext(async (client) => {
         const { rows } = await client.query(sql, values);
+        if (resolvedTable === 'contracts' && syncContractShiftId && rows[0]?.id) {
+          await client.query(
+            `INSERT INTO public.contract_work_shifts (id, tenant_id, contract_id, work_shift_id, valid_from)
+             VALUES ($1::uuid, $2::uuid, $1::uuid, $3::uuid, COALESCE($4::date, CURRENT_DATE))
+             ON CONFLICT (id) DO UPDATE SET work_shift_id = EXCLUDED.work_shift_id`,
+            [rows[0].id, request.user!.tenant_id, syncContractShiftId, rows[0].admission_date || null]
+          );
+        }
         return rows;
       });
       return reply.send({ success: true, data: updated });

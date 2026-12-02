@@ -18081,3 +18081,8 @@ ALTER TABLE public.contracts
 
 ### Migration `0064_dho_birthday_greetings.sql` — FASE V12 (`V12-08`: Persistência do Modal de Aniversário)
 - **`public.dho_birthday_dismissals`**: Registra `(tenant_id, worker_id, celebration_year)` com constraint `UNIQUE`, RLS `ENABLE` + `FORCE ROW LEVEL SECURITY` e grants para `couplerh_app`, garantindo que o modal de parabéns de aniversário nunca reapareça no mesmo ano após o colaborador clicar em OK ou fechar no X.
+
+
+### Migration `0065_workers_profile_and_scales_compat.sql` (01/12/2026)
+- Adicionadas colunas opcionais de perfil/contatos/banco em `public.workers`: `social_name`, `corporate_email`, `mobile`, `emergency_contact_name`, `emergency_contact_phone`, `emergency_contact_relation`, `reference_point`, `residence_type`, `country`, `bank_name`.
+- Adicionadas colunas de escala em `public.contract_work_shifts`: `cycle_type`, `worked_days`, `free_days`, `weekly_schedule` (suportando o alias `employee_scales` na aba *Escalas e Jornada*).

@@ -1637,3 +1637,13 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - `Resultados & 9-Box` (`/dho/resultados` — restrito a `view_dho_results`)
   - `Clima, PDI & Kudos` (`/dho/clima-pdi`)
 - **Rotas & Telas Dedicadas (`routes/index.tsx`, `DhoHub.tsx`)**: Rotas dedicadas registradas com `RequirePermission` usando a prop canônica `permission`, removendo a barra de abas duplicada no topo e renderizando cabeçalho contextualizado + conteúdo direto de cada submenu, mantendo compatibilidade retroativa com `/dho`, `/dho?tab=...` e `/organograma`.
+
+
+---
+
+### 47.2 Compatibilidade Integral do Perfil do Colaborador no Data Bridge (01/12/2026)
+
+- **Migration `0065_workers_profile_and_scales_compat.sql`**: Adicionadas colunas complementares em `public.workers` (`social_name`, `corporate_email`, `mobile`, `emergency_contact_*`, `reference_point`, `residence_type`, `country`, `bank_name`) e em `public.contract_work_shifts` (`cycle_type`, `worked_days`, `free_days`, `weekly_schedule`).
+- **Projeção e Escrita Completa em `apps/api/src/modules/data/dataBridgeRoutes.ts`**:
+  - Projeção completa de `people` (data de nascimento, gênero, RG, endereço completo, contatos e emergência), `employment_contracts` (todos os vínculos, admissão, salário, `work_schedule_id` e array `employee_scales`), e aliases bancários (`agency`, `agency_digit`, `account_number`, `account_digit`, `account_type`, `pix_type`, `esocial_matricula`).
+  - Aliases de escrita (`POST`/`PATCH`) para `people` → `workers`, `employee_scales` → `contract_work_shifts` e sincronização de `work_schedule_id` em `contracts`.
