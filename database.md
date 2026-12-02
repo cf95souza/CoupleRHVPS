@@ -18086,3 +18086,8 @@ ALTER TABLE public.contracts
 ### Migration `0065_workers_profile_and_scales_compat.sql` (01/12/2026)
 - Adicionadas colunas opcionais de perfil/contatos/banco em `public.workers`: `social_name`, `corporate_email`, `mobile`, `emergency_contact_name`, `emergency_contact_phone`, `emergency_contact_relation`, `reference_point`, `residence_type`, `country`, `bank_name`.
 - Adicionadas colunas de escala em `public.contract_work_shifts`: `cycle_type`, `worked_days`, `free_days`, `weekly_schedule` (suportando o alias `employee_scales` na aba *Escalas e Jornada*).
+
+
+### Migration `0066_profile_tabs_compat_and_rls.sql` (02/12/2026)
+- Criada tabela `public.employment_contract_history` com RLS (`ENABLE` + `FORCE`) e policy de isolamento por tenant.
+- Adicionadas colunas e triggers de compatibilidade em `public.contract_salaries` (`old_salary`, `new_salary`, `percentage` + RLS), `public.payroll_loans` (`company_id`, `bank_name`, `current_installment`, `end_date`, `provision_on_advance`, `advance_provision_percentage`, `status`, `notes`) e `public.payroll_fixed_events` (`value`, `quantity`, `start_date`, `end_date`, `notes`).

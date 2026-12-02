@@ -1677,3 +1677,13 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - Restauração automática do token em memória após recarregamento (`F5`) via `apiClient.auth.getSession()`.
   - Mapeamento das consultas legadas do portal (`get_employee_profile`, `get_employee_benefits`, `get_employee_payslips`, `get_employee_payslip_details`, `get_employee_vacation_balance`, `get_worker_signatures`, `get_employee_today_punches`, `get_employee_time_bank`) para os endpoints REST nativos `/api/v1/portal/*`.
   - Rota de conveniência `/portal` redirecionando para `/portal/dashboard`.
+
+
+---
+
+### 47.5 Correção das Abas do Perfil do Colaborador e Operadores do Data Bridge (02/12/2026)
+
+- **Migration `0066_profile_tabs_compat_and_rls.sql`**: Compatibilização de `contract_salaries` (`salary_adjustments`), `payroll_loans` (`employee_loans`), `payroll_fixed_events` (`employee_fixed_events`) e criação de `employment_contract_history` com RLS `ENABLE`/`FORCE`.
+- **Data Bridge (`dataBridgeRoutes.ts`)**:
+  - Aliases adicionados: `salary_adjustments -> contract_salaries`, `employee_loans -> payroll_loans`, `employee_fixed_events -> payroll_fixed_events` + liberação de `contract_salaries` e `employment_contract_history` em `ALLOWED_TABLES`.
+  - Suporte completo aos operadores de query `__not_eq`, `__neq`, `__not_is`, `__gt`, `__lt`, `__ilike`, `__like` e inclusão de rubricas globais (`tenant_id IS NULL`) ao filtrar `rubrics` por `tenant_id`.

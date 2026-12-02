@@ -6,6 +6,9 @@ const TABLE_ALIASES: Record<string, string> = {
   people: 'workers',
   employment_contracts: 'contracts',
   employee_scales: 'contract_work_shifts',
+  salary_adjustments: 'contract_salaries',
+  employee_loans: 'payroll_loans',
+  employee_fixed_events: 'payroll_fixed_events',
   time_daily_summary: 'time_punch_daily_summaries',
   payroll_rubrics: 'rubrics',
   work_schedules: 'work_shifts',
@@ -29,6 +32,8 @@ const ALLOWED_TABLES = new Set([
   'workers',
   'contracts',
   'contract_work_shifts',
+  'contract_salaries',
+  'employment_contract_history',
   'dependents',
   'leaves',
   'vacation_periods',
@@ -425,7 +430,7 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     // 5. Relação com payroll_rubrics / rubrics
     if (lowerSelect.includes('payroll_rubrics') || lowerSelect.includes('rubrics')) {
       selectColumns.push(
-        `(SELECT json_build_object('id', r.id, 'code', r.code, 'name', r.name, 'type', r.type)
+        `(SELECT json_build_object('id', r.id, 'code', r.code, 'name', r.name, 'type', r.type, 'calculation_form', r.calculation_form)
           FROM public.rubrics r
           WHERE r.id = (to_jsonb("root".*) ->> 'rubric_id')::uuid) AS payroll_rubrics`
       );
@@ -653,11 +658,60 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
         continue;
       }
 
-      // 6. Operador __is_not (ex.: deleted_at__is_not=null)
-      if (k.endsWith('__is_not')) {
-        const col = k.replace('__is_not', '').replace(/[^a-zA-Z0-9_]/g, '');
+      // 6. Operador __is_not / __not_is (ex.: deleted_at__is_not=null)
+      if (k.endsWith('__is_not') || k.endsWith('__not_is')) {
+        const col = k.replace(/__(is_not|not_is)$/, '').replace(/[^a-zA-Z0-9_]/g, '');
         if (col && String(v).toLowerCase() === 'null') {
           conditions.push(`"root"."${col}" IS NOT NULL`);
+        }
+        continue;
+      }
+
+      // 6.1 Operadores __not_eq e __neq (ex.: category__not_eq=OVERTIME)
+      if (k.endsWith('__not_eq') || k.endsWith('__neq')) {
+        const col = k.replace(/__(not_eq|neq)$/, '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          conditions.push(`("root"."${col}" IS NULL OR "root"."${col}" <> $${idx})`);
+          values.push(String(v));
+          idx++;
+        }
+        continue;
+      }
+
+      // 6.2 Operadores __gt, __lt, __ilike, __like
+      if (k.endsWith('__gt')) {
+        const col = k.replace(/__gt$/, '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          conditions.push(`"root"."${col}" > $${idx}`);
+          values.push(String(v));
+          idx++;
+        }
+        continue;
+      }
+      if (k.endsWith('__lt')) {
+        const col = k.replace(/__lt$/, '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          conditions.push(`"root"."${col}" < $${idx}`);
+          values.push(String(v));
+          idx++;
+        }
+        continue;
+      }
+      if (k.endsWith('__ilike')) {
+        const col = k.replace(/__ilike$/, '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          conditions.push(`"root"."${col}" ILIKE $${idx}`);
+          values.push(String(v));
+          idx++;
+        }
+        continue;
+      }
+      if (k.endsWith('__like')) {
+        const col = k.replace(/__like$/, '').replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          conditions.push(`"root"."${col}" LIKE $${idx}`);
+          values.push(String(v));
+          idx++;
         }
         continue;
       }
@@ -681,6 +735,13 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
 
       if (resolvedTable === 'workers' && colName === 'company_id') {
         conditions.push(`EXISTS (SELECT 1 FROM public.contracts ct WHERE ct.worker_id = "root".id AND ct.company_id = $${idx})`);
+        values.push(val);
+        idx++;
+        continue;
+      }
+
+      if (resolvedTable === 'rubrics' && colName === 'tenant_id') {
+        conditions.push(`("root"."tenant_id" = $${idx} OR "root"."tenant_id" IS NULL)`);
         values.push(val);
         idx++;
         continue;
@@ -729,6 +790,8 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
             orderParts.push(`COALESCE("root"."start_date", "root"."acquisition_start") ${cleanDir}`);
           } else if (resolvedTable === 'vacation_periods' && cleanCol === 'end_date') {
             orderParts.push(`COALESCE("root"."end_date", "root"."acquisition_end") ${cleanDir}`);
+          } else if (resolvedTable === 'payroll_fixed_events' && cleanCol === 'start_date') {
+            orderParts.push(`COALESCE("root"."start_date", "root"."valid_from") ${cleanDir}`);
           } else {
             orderParts.push(`"root"."${cleanCol}" ${cleanDir}`);
           }
