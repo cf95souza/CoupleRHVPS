@@ -648,8 +648,23 @@ export const apiClient = {
       }
 
       if (functionName === 'get_employee_today_punches') {
-        const res = await apiClient.get<any>('/api/v1/portal/time-records');
-        return { data: res?.data ?? res ?? [], error: null };
+        const now = new Date();
+        const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const res = await apiClient.get<any>(`/api/v1/portal/time-records?startDate=${todayIso}&endDate=${todayIso}`);
+        const rawList = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        const normalized = rawList
+          .map((r: any) => ({
+            id: r.id,
+            entry_type: r.punch_type || r.entry_type || 'IN',
+            entry_type_label: r.entry_type_label || null,
+            original_timestamp: r.punched_at || r.original_timestamp,
+            status: 'APPROVED',
+            punch_record_id: r.id,
+            receipt_code: r.receipt_code || r.receipt_hash || null,
+            nsr: r.nsr || null,
+          }))
+          .sort((a: any, b: any) => String(a.original_timestamp || '').localeCompare(String(b.original_timestamp || '')));
+        return { data: normalized, error: null };
       }
 
       if (functionName === 'get_employee_time_bank') {
@@ -657,8 +672,10 @@ export const apiClient = {
         return { data: res?.data ?? res, error: null };
       }
 
-      const data = await apiClient.post<any>(`/api/v1/rpc/${functionName}`, params);
-      return { data, error: null };
+      const rawRes = await apiClient.post<any>(`/api/v1/rpc/${functionName}`, params);
+      const unwrapped =
+        rawRes && typeof rawRes === 'object' && 'data' in rawRes ? rawRes.data : rawRes;
+      return { data: unwrapped, error: null };
     } catch (err: any) {
       return { data: null, error: err };
     }

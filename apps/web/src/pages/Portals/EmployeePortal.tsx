@@ -410,39 +410,14 @@ export default function EmployeePortal() {
       const day = String(today.getDate()).padStart(2, '0');
       const todayStr = `${year}-${month}-${day}`;
 
-      // 1. Busca direta das batidas do dia sem exigir coluna status
+      // 1. Busca nativa das batidas do dia via endpoint /api/v1/portal/time-records
       const punchesPromise = (async () => {
-        try {
-          const { data: entries, error } = await supabase
-            .from('time_entries')
-            .select('id, entry_type, original_timestamp, punch_record_id, time_punch_records(receipt_code, nsr)')
-            .eq('contract_id', contractId)
-            .gte('original_timestamp', `${todayStr}T00:00:00-03:00`)
-            .lte('original_timestamp', `${todayStr}T23:59:59-03:00`)
-            .order('original_timestamp', { ascending: true });
-
-          if (!error && entries) {
-            return entries.map((e: any) => ({
-              id: e.id,
-              entry_type: e.entry_type,
-              original_timestamp: e.original_timestamp,
-              status: 'APPROVED',
-              punch_record_id: e.punch_record_id,
-              receipt_code: e.time_punch_records?.receipt_code || null,
-              nsr: e.time_punch_records?.nsr || null
-            }));
-          }
-        } catch {
-          // fallback silencioso
-        }
-
-        // Fallback secundário para RPC se a query direta não retornar
         try {
           const { data: rpcData, error: rpcError } = await supabase.rpc(
             "get_employee_today_punches",
             { p_contract_id: contractId }
           );
-          if (!rpcError && rpcData) return rpcData;
+          if (!rpcError && Array.isArray(rpcData)) return rpcData;
         } catch {
           // ignora
         }
@@ -552,7 +527,9 @@ export default function EmployeePortal() {
           loadTimeTrackingData(prof.contract.id);
         }
       }
-      if (benefitsRes.status === "fulfilled" && !benefitsRes.value.error) setBenefits(benefitsRes.value.data);
+      if (benefitsRes.status === "fulfilled" && !benefitsRes.value.error) {
+        setBenefits(Array.isArray(benefitsRes.value.data) ? benefitsRes.value.data : []);
+      }
       
       if (companyRes.status === "fulfilled" && companyRes.value?.data) {
         const c = companyRes.value.data;
@@ -560,23 +537,33 @@ export default function EmployeePortal() {
           name: c.trade_name || c.corporate_name || "CoupleRH Empregador",
           cnpj: c.cnpj || "00.000.000/0001-00"
         });
+      } else if (profileRes.status === "fulfilled" && profileRes.value?.data?.contract?.company_name) {
+        const ct = profileRes.value.data.contract;
+        setCompanyData({
+          name: ct.company_name || "CoupleRH Empregador",
+          cnpj: ct.company_cnpj || "00.000.000/0001-00"
+        });
       }
 
       if (payslipRes.status === "fulfilled" && !payslipRes.value.error) {
-        const data = payslipRes.value.data;
-        if (data && data.length > 0) {
+        const data = Array.isArray(payslipRes.value.data) ? payslipRes.value.data : [];
+        if (data.length > 0) {
           setPayslips(data);
           setSelectedPayslipId(data[0].id);
         }
       }
 
       if (vacationRes.status === "fulfilled" && !vacationRes.value.error) {
-        const data = vacationRes.value.data;
-        if (data && data.length > 0) setVacationBalance(data[0]);
+        const data = Array.isArray(vacationRes.value.data) ? vacationRes.value.data : [];
+        if (data.length > 0) setVacationBalance(data[0]);
       }
 
-      if (pDocsRes.status === "fulfilled" && !pDocsRes.value.error) setPersonalDocs(pDocsRes.value.data || []);
-      if (sigRes.status === "fulfilled" && !sigRes.value.error) setSignatures(sigRes.value.data || []);
+      if (pDocsRes.status === "fulfilled" && !pDocsRes.value.error) {
+        setPersonalDocs(Array.isArray(pDocsRes.value.data) ? pDocsRes.value.data : []);
+      }
+      if (sigRes.status === "fulfilled" && !sigRes.value.error) {
+        setSignatures(Array.isArray(sigRes.value.data) ? sigRes.value.data : []);
+      }
 
     } catch (err: any) {
       setError("Não foi possível carregar seus dados. Tente novamente.");
@@ -591,8 +578,8 @@ export default function EmployeePortal() {
       supabase.rpc("get_worker_personal_documents", { p_worker_id: auth.workerId }),
       supabase.rpc("get_worker_signatures", { p_worker_id: auth.workerId })
     ]);
-    if (!pDocsRes.error) setPersonalDocs(pDocsRes.data || []);
-    if (!sigRes.error) setSignatures(sigRes.data || []);
+    if (!pDocsRes.error) setPersonalDocs(Array.isArray(pDocsRes.data) ? pDocsRes.data : []);
+    if (!sigRes.error) setSignatures(Array.isArray(sigRes.data) ? sigRes.data : []);
   };
 
   const handleOpenPayslipModal = async (payslipId: string) => {

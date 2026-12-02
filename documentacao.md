@@ -1687,3 +1687,5 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
 - **Data Bridge (`dataBridgeRoutes.ts`)**:
   - Aliases adicionados: `salary_adjustments -> contract_salaries`, `employee_loans -> payroll_loans`, `employee_fixed_events -> payroll_fixed_events` + liberação de `contract_salaries` e `employment_contract_history` em `ALLOWED_TABLES`.
   - Suporte completo aos operadores de query `__not_eq`, `__neq`, `__not_is`, `__gt`, `__lt`, `__ilike`, `__like` e inclusão de rubricas globais (`tenant_id IS NULL`) ao filtrar `rubrics` por `tenant_id`.
+
+- **Correção pós-login no Portal (`apiClient.ts` + `EmployeePortal.tsx`, 02/12/2026)**: Desembrulho do payload `{ data }` retornado por `/api/v1/rpc/*` (eliminando `TypeError: personalDocs.find is not a function`), blindagem defensiva `Array.isArray` nos estados do Portal e remoção da consulta legada `time_entries` (403) em favor do endpoint nativo `/api/v1/portal/time-records`.
