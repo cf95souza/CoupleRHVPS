@@ -93,6 +93,7 @@ export const OrgChartView: React.FC = () => {
   const [availableWorkers, setAvailableWorkers] = useState<AvailableOrgWorker[]>([]);
 
   const [viewMode, setViewMode] = useState<'tree' | 'list'>('tree');
+  const [showMembersInTree, setShowMembersInTree] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [searchTerm, setSearchTerm] = useState('');
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
@@ -179,10 +180,10 @@ export const OrgChartView: React.FC = () => {
     try {
       setExporting(type);
       if (type === 'png') {
-        await exportOrgChartAsPng(orgData.tree, label);
+        await exportOrgChartAsPng(orgData.tree, label, showMembersInTree);
         toast.success('Organograma exportado em PNG de alta resolução!');
       } else {
-        await exportOrgChartAsPdf(orgData.tree, label);
+        await exportOrgChartAsPdf(orgData.tree, label, showMembersInTree);
         toast.success('Organograma executivo exportado em PDF!');
       }
     } catch (err: any) {
@@ -192,20 +193,27 @@ export const OrgChartView: React.FC = () => {
     }
   };
 
-  // Renderização recursiva da Árvore Visual
+  // Renderização recursiva da Árvore Visual (Unidade/Líderes -> Liderados + Subunidades)
   const renderTreeBranch = (node: OrgTreeNode) => {
     const isCollapsed = collapsedIds.has(node.id);
-    const hasChildren = node.children.length > 0;
+    const leaderWorkerIds = new Set(node.leaders.map((l) => l.worker_id));
+    // Liderados diretos (evitando duplicar quem já aparece como líder no topo da mesma unidade)
+    const directSubordinates = showMembersInTree
+      ? node.members.filter((m) => !leaderWorkerIds.has(m.worker_id))
+      : [];
+    const totalDescendants = directSubordinates.length + node.children.length;
+    const hasBranchChildren = totalDescendants > 0;
     const isMatched = matchedIds.has(node.id);
     const isAncestor = ancestorIds.has(node.id);
     const isDimmed = searchTerm.trim().length > 0 && !isMatched && !isAncestor;
+    const normalizedQuery = searchTerm.trim().toLowerCase();
 
     return (
       <div key={node.id} className="flex flex-col items-center">
-        {/* Card da Unidade */}
+        {/* Card da Unidade + Comando / Liderança */}
         <div
           onClick={() => openManageUnit(node.id)}
-          className={`w-[272px] rounded-xl bg-white border transition-all cursor-pointer select-none shadow-sm hover:shadow-md ${
+          className={`w-[276px] rounded-2xl bg-white border transition-all cursor-pointer select-none shadow-sm hover:shadow-md ${
             isMatched
               ? 'border-primary-500 ring-2 ring-primary-500/30 shadow-md'
               : 'border-slate-200 hover:border-primary-300'
@@ -213,7 +221,7 @@ export const OrgChartView: React.FC = () => {
         >
           {/* Faixa de cor da unidade */}
           <div
-            className="h-1.5 rounded-t-xl w-full"
+            className="h-1.5 rounded-t-2xl w-full"
             style={{ backgroundColor: node.color_hex || '#3366ff' }}
           />
 
@@ -224,11 +232,15 @@ export const OrgChartView: React.FC = () => {
                 {UNIT_TYPE_LABELS[node.unit_type] || node.unit_type}
                 {node.code ? ` · ${node.code}` : ''}
               </span>
-              {node.has_shared_leadership && (
+              {node.has_shared_leadership ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-primary-50 text-primary-700 border border-primary-200 shrink-0">
                   <Crown size={10} /> Co-Liderança ({node.active_leaders_count})
                 </span>
-              )}
+              ) : node.leaders.length === 1 ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+                  <Crown size={10} /> Liderança
+                </span>
+              ) : null}
             </div>
 
             {/* Nome da Unidade */}
@@ -242,16 +254,16 @@ export const OrgChartView: React.FC = () => {
                 <p className="text-[11px] italic text-slate-400">Sem líder atribuído</p>
               ) : (
                 node.leaders.slice(0, 3).map((leader) => (
-                  <div key={leader.id} className="flex items-center gap-2 min-w-0">
-                    <div className="w-6 h-6 rounded-full bg-primary-50 text-primary-700 border border-primary-100 text-[10px] font-bold flex items-center justify-center shrink-0">
+                  <div key={leader.id} className="flex items-center gap-2 min-w-0 bg-slate-50/80 rounded-xl px-2 py-1.5 border border-slate-100">
+                    <div className="w-7 h-7 rounded-full bg-gradient-to-br from-primary-600 to-indigo-600 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0 shadow-2xs">
                       {getInitials(leader.worker_name)}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-slate-800 truncate leading-tight">
+                      <p className="text-xs font-bold text-slate-900 truncate leading-tight">
                         {leader.worker_name}
                       </p>
                       <p className="text-[10px] text-slate-500 truncate leading-tight">
-                        {LEADERSHIP_TYPE_LABELS[leader.leadership_type]}
+                        {leader.position_title || LEADERSHIP_TYPE_LABELS[leader.leadership_type]}
                         {leader.leadership_type === 'INTERIM' && leader.valid_until
                           ? ` · até ${leader.valid_until.split('-').reverse().join('/')}`
                           : ''}
@@ -261,17 +273,21 @@ export const OrgChartView: React.FC = () => {
                 ))
               )}
               {node.leaders.length > 3 && (
-                <p className="text-[10px] font-semibold text-primary-600 pl-8">
+                <p className="text-[10px] font-semibold text-primary-600 pl-2">
                   +{node.leaders.length - 3} líder(es)
                 </p>
               )}
             </div>
 
             {/* Rodapé do Card: Contagem + Política */}
-            <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
               <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
                 <Users size={12} className="text-slate-400" />
-                {node.direct_member_count} diretos · {node.total_headcount} total
+                {directSubordinates.length > 0
+                  ? `${directSubordinates.length} liderado${directSubordinates.length === 1 ? '' : 's'}`
+                  : `${node.direct_member_count} diretos`}
+                {' · '}
+                {node.total_headcount} total
               </span>
               {node.has_shared_leadership && (
                 <span
@@ -285,8 +301,8 @@ export const OrgChartView: React.FC = () => {
           </div>
         </div>
 
-        {/* Botão Colapsar/Expandir + Conector para Filhos */}
-        {hasChildren && (
+        {/* Botão Colapsar/Expandir + Conectores de Árvore para Liderados e Subunidades */}
+        {hasBranchChildren && (
           <div className="flex flex-col items-center">
             <div className="w-px h-4 bg-slate-300" />
             <button
@@ -295,29 +311,109 @@ export const OrgChartView: React.FC = () => {
                 e.stopPropagation();
                 toggleCollapse(node.id);
               }}
-              className="w-6 h-6 rounded-full bg-white border border-slate-300 shadow-2xs flex items-center justify-center text-slate-500 hover:text-primary-600 hover:border-primary-400 transition-colors cursor-pointer z-10"
-              title={isCollapsed ? 'Expandir subunidades' : 'Recolher subunidades'}
+              className="h-6 px-2 rounded-full bg-white border border-slate-300 shadow-2xs flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 hover:text-primary-600 hover:border-primary-400 transition-colors cursor-pointer z-10"
+              title={isCollapsed ? 'Expandir equipe e subunidades' : 'Recolher equipe e subunidades'}
             >
-              {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+              {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+              <span>{totalDescendants}</span>
             </button>
 
             {!isCollapsed && (
               <>
                 <div className="w-px h-4 bg-slate-300" />
-                <div className="relative flex items-start gap-6 pt-4">
-                  {/* Barra horizontal conectando irmãos */}
-                  {node.children.length > 1 && (
-                    <div
-                      className="absolute top-0 left-[136px] right-[136px] h-px bg-slate-300"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {node.children.map((child) => (
-                    <div key={child.id} className="relative flex flex-col items-center">
-                      <div className="w-px h-4 bg-slate-300 -mt-4" />
-                      {renderTreeBranch(child)}
-                    </div>
-                  ))}
+                <div className="flex items-start justify-center">
+                  {/* Cards Individuais dos Liderados Diretos */}
+                  {directSubordinates.map((member, idx) => {
+                    const globalIdx = idx;
+                    const memberMatches =
+                      normalizedQuery.length > 0 &&
+                      (String(member.worker_name || '').toLowerCase().includes(normalizedQuery) ||
+                        String(member.position_title || '').toLowerCase().includes(normalizedQuery));
+                    const memberDimmed = normalizedQuery.length > 0 && !memberMatches && !isMatched;
+
+                    return (
+                      <div
+                        key={`member-${member.id}`}
+                        className="relative flex flex-col items-center px-2.5 pt-5"
+                      >
+                        {/* Conector horizontal perfeito */}
+                        {totalDescendants > 1 && globalIdx > 0 && (
+                          <div className="absolute top-0 left-0 right-1/2 h-px bg-slate-300" aria-hidden="true" />
+                        )}
+                        {totalDescendants > 1 && globalIdx < totalDescendants - 1 && (
+                          <div className="absolute top-0 left-1/2 right-0 h-px bg-slate-300" aria-hidden="true" />
+                        )}
+                        {/* Conector vertical */}
+                        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-px h-5 bg-slate-300" aria-hidden="true" />
+
+                        <div
+                          onClick={() => openManageUnit(node.id)}
+                          className={`w-[214px] rounded-xl bg-white border p-3 transition-all cursor-pointer select-none shadow-2xs hover:shadow-md ${
+                            memberMatches
+                              ? 'border-primary-500 ring-2 ring-primary-500/30 shadow-md'
+                              : 'border-slate-200/90 hover:border-primary-300'
+                          } ${memberDimmed ? 'opacity-45' : 'opacity-100'}`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 border"
+                              style={{
+                                backgroundColor: `${node.color_hex || '#3366ff'}15`,
+                                borderColor: `${node.color_hex || '#3366ff'}40`,
+                                color: node.color_hex || '#3366ff',
+                              }}
+                            >
+                              {getInitials(member.worker_name)}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-bold text-slate-900 truncate leading-snug">
+                                {member.worker_name || 'Colaborador'}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate leading-tight">
+                                {member.role_label || member.position_title || 'Liderado'}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-[10px]">
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-bold ${
+                                member.is_primary_unit
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/80'
+                                  : 'bg-amber-50 text-amber-700 border border-amber-200/80'
+                              }`}
+                            >
+                              {member.is_primary_unit ? 'Liderado Direto' : 'Matricial'}
+                            </span>
+                            {member.registration_number && (
+                              <span className="text-slate-400 font-mono truncate">
+                                #{member.registration_number}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {/* Subunidades Filhas */}
+                  {node.children.map((child, childIdx) => {
+                    const globalIdx = directSubordinates.length + childIdx;
+                    return (
+                      <div
+                        key={child.id}
+                        className="relative flex flex-col items-center px-3 pt-5"
+                      >
+                        {totalDescendants > 1 && globalIdx > 0 && (
+                          <div className="absolute top-0 left-0 right-1/2 h-px bg-slate-300" aria-hidden="true" />
+                        )}
+                        {totalDescendants > 1 && globalIdx < totalDescendants - 1 && (
+                          <div className="absolute top-0 left-1/2 right-0 h-px bg-slate-300" aria-hidden="true" />
+                        )}
+                        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-px h-5 bg-slate-300" aria-hidden="true" />
+                        {renderTreeBranch(child)}
+                      </div>
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -477,6 +573,22 @@ export const OrgChartView: React.FC = () => {
               <ListTree size={14} /> Lista
             </button>
           </div>
+
+          {viewMode === 'tree' && (
+            <button
+              type="button"
+              onClick={() => setShowMembersInTree((prev) => !prev)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                showMembersInTree
+                  ? 'bg-primary-50 border-primary-200 text-primary-700'
+                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+              }`}
+              title="Mostrar ou ocultar os cards individuais de cada liderado na árvore"
+            >
+              <Users size={13} />
+              <span>{showMembersInTree ? 'Pessoas na Árvore' : 'Só Áreas'}</span>
+            </button>
+          )}
 
           {/* Controles de Zoom (modo Árvore) */}
           {viewMode === 'tree' && (

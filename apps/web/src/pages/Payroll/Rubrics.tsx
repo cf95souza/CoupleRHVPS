@@ -165,12 +165,32 @@ export default function () {
       const { data, error } = await supabase
         .from("payroll_rubrics")
         .select("*")
-        .eq("tenant_id", tenantData.tenant_id)
+        .or(`tenant_id.eq.${tenantData.tenant_id},tenant_id.is.null`)
         .eq("is_active", true)
-        .order("code", { ascending: true });
+        .order("code", { ascending: true })
+        .limit(500);
 
       if (!error && data) {
-        setRubrics(data as Rubric[]);
+        const normalized = (data as any[]).map((r) => {
+          const inc = (r.incidencias && typeof r.incidencias === "object") ? r.incidencias : {};
+          return {
+            ...r,
+            calculation_type: r.calculation_type || r.calculation_form || "FORMULA",
+            calculation_form: r.calculation_form || r.calculation_type || "FORMULA",
+            incidence_inss: r.incidence_inss ?? Boolean(inc.inss),
+            incidence_irrf: r.incidence_irrf ?? Boolean(inc.irrf),
+            incidence_fgts: r.incidence_fgts ?? Boolean(inc.fgts),
+            incidence_inss_patronal: r.incidence_inss_patronal ?? Boolean(inc.inss_patronal),
+            incidence_rat: r.incidence_rat ?? Boolean(inc.rat),
+            incidence_third_parties: r.incidence_third_parties ?? Boolean(inc.terceiros),
+            integra_dsr: r.integra_dsr ?? Boolean(inc.integra_dsr),
+            generates_base_inss: r.generates_base_inss ?? Boolean(inc.gera_base_inss ?? inc.inss),
+            generates_base_irrf: r.generates_base_irrf ?? Boolean(inc.gera_base_irrf ?? inc.irrf),
+            generates_base_fgts: r.generates_base_fgts ?? Boolean(inc.gera_base_fgts ?? inc.fgts),
+            is_active: r.is_active ?? (r.status === "ACTIVE" || r.status === "APPROVED"),
+          };
+        });
+        setRubrics(normalized as Rubric[]);
       }
     }
     setLoading(false);
@@ -726,7 +746,7 @@ export default function () {
                         {r.type === "EARNING" && "Provento (+)"}
                         {r.type === "DEDUCTION" && "Desconto (-)"}
                         {r.type === "BASE" && "Base Cálc. (=)"}
-                        {r.type === "INFORMATIVE" && "Informativa"}
+                        {(r.type === "INFORMATIVE" || (r.type as string) === "NEUTRAL") && "Informativa"}
                       </span>
                     </td>
                     <td className="px-6 py-4">
@@ -734,9 +754,10 @@ export default function () {
                         {r.calculation_type === "FIXED" || r.calculation_type === "FIXO" ? "Valor Fixo" : ""}
                         {r.calculation_type === "FORMULA" && "Fórmula Avançada"}
                         {r.calculation_type === "PERCENTAGE_OF_BASE" || r.calculation_type === "PERCENTUAL" ? "% Sobre Base" : ""}
-                        {r.calculation_type === "REFERENCE_TABLE" || r.calculation_type === "AUTOMATICA" ? "Tabela Ref." : ""}
+                        {r.calculation_type === "REFERENCE_TABLE" || r.calculation_type === "AUTOMATICA" || r.calculation_type === "TABLE" ? "Tabela Ref." : ""}
                         {r.calculation_type === "HOURS" || r.calculation_type === "HORAS" ? "Por Horas" : ""}
-                        {r.calculation_type === "DIAS" ? "Por Dias" : ""}
+                        {r.calculation_type === "DIAS" || r.calculation_type === "DAYS" ? "Por Dias" : ""}
+                        {r.calculation_type === "MANUAL" ? "Lançamento Manual" : ""}
                       </div>
                     </td>
                     <td className="px-6 py-4">

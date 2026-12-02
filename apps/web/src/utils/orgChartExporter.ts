@@ -204,8 +204,55 @@ async function svgToPngDataUrl(svg: string, width: number, height: number, scale
   });
 }
 
-export async function exportOrgChartAsPng(roots: OrgTreeNode[], companyLabel: string): Promise<void> {
-  const { svg, width, height } = buildOrgChartSvg(roots, companyLabel);
+function expandMembersIntoTree(nodes: OrgTreeNode[]): OrgTreeNode[] {
+  return nodes.map((node) => {
+    const leaderIds = new Set(node.leaders.map((l) => l.worker_id));
+    const memberLeafNodes: OrgTreeNode[] = (node.members || [])
+      .filter((m) => !leaderIds.has(m.worker_id))
+      .map((m) => ({
+        ...node,
+        id: `member-${m.id}`,
+        parent_unit_id: node.id,
+        name: m.worker_name || 'Colaborador',
+        code: m.is_primary_unit ? 'LIDERADO' : 'MATRICIAL',
+        description: m.role_label || m.position_title || null,
+        unit_type: 'TEAM',
+        leaders: [
+          {
+            id: `role-${m.id}`,
+            org_unit_id: node.id,
+            worker_id: m.worker_id,
+            leadership_type: 'PRIMARY',
+            can_approve_vacations: false,
+            can_approve_time_adjustments: false,
+            can_view_time_bank: false,
+            valid_from: m.joined_at,
+            valid_until: null,
+            worker_name: m.role_label || m.position_title || 'Colaborador',
+          },
+        ],
+        active_leaders_count: 0,
+        has_shared_leadership: false,
+        members: [],
+        direct_member_count: 1,
+        total_headcount: 1,
+        children: [],
+      }));
+
+    return {
+      ...node,
+      children: [...memberLeafNodes, ...expandMembersIntoTree(node.children || [])],
+    };
+  });
+}
+
+export async function exportOrgChartAsPng(
+  roots: OrgTreeNode[],
+  companyLabel: string,
+  includeMembers = true
+): Promise<void> {
+  const visualRoots = includeMembers ? expandMembersIntoTree(roots) : roots;
+  const { svg, width, height } = buildOrgChartSvg(visualRoots, companyLabel);
   const pngUrl = await svgToPngDataUrl(svg, width, height, 2);
   const a = document.createElement('a');
   a.href = pngUrl;
@@ -223,8 +270,13 @@ function flattenForTable(nodes: OrgTreeNode[], depth = 0, out: Array<{ node: Org
   return out;
 }
 
-export async function exportOrgChartAsPdf(roots: OrgTreeNode[], companyLabel: string): Promise<void> {
-  const { svg, width, height } = buildOrgChartSvg(roots, companyLabel);
+export async function exportOrgChartAsPdf(
+  roots: OrgTreeNode[],
+  companyLabel: string,
+  includeMembers = true
+): Promise<void> {
+  const visualRoots = includeMembers ? expandMembersIntoTree(roots) : roots;
+  const { svg, width, height } = buildOrgChartSvg(visualRoots, companyLabel);
   const pngUrl = await svgToPngDataUrl(svg, width, height, 2);
 
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });

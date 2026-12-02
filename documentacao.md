@@ -1702,3 +1702,13 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - Novo mostrador digital dark glass com segundos em destaque, data por extenso, timeline visual das 4 marcações do dia (concluídas com horário real + próxima destacada), remoção total da seleção manual de tipo de marcação, botão de atualização rápida de GPS e acentuação PT-BR corrigida em `geoValidator.ts`.
 - **Painel do RH (`timeManagementService.ts`, `TimeManagement.tsx`)**:
   - Cartão de Ponto Mensal enriquecido com etiquetas sequenciais coloridas (`Entrada`, `Almoço`, `Retorno`, `Saída`, `Ent. Extra`, `Saí. Extra`) alinhadas à ordenação cronológica do dia.
+
+
+---
+
+### 47.7 Exibição Integral das 89 Rubricas e Árvore Real de Pessoas no Organograma (02/12/2026)
+
+- **Catálogo de Rubricas (`apps/web/src/pages/Payroll/Rubrics.tsx`)**:
+  - Consulta atualizada para incluir explicitamente rubricas globais do motor v2.0 (`tenant_id IS NULL`) + customizadas do tenant com `.limit(500)`, normalizando `calculation_form` → `calculation_type`, `incidencias` JSONB → flags visuais (`INSS`, `IRRF`, `FGTS`) e rótulo `Informativa` para `type = 'NEUTRAL'`.
+- **Árvore Completa de Pessoas no Organograma Vivo (`OrgChartView.tsx`, `orgChartExporter.ts`)**:
+  - Cada unidade agora desenha conectores de árvore reais descendo da Liderança/Co-Liderança para os cards individuais de cada Liderado (com iniciais, nome, cargo, matrícula e selo Titular/Matricial) e para as Subunidades filhas, com toggle `Pessoas na Árvore / Só Áreas` e suporte integral na exportação PNG/PDF.
