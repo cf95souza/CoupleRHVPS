@@ -1714,3 +1714,18 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - Cada unidade agora desenha conectores de árvore reais descendo da Liderança/Co-Liderança para os cards individuais de cada Liderado (com iniciais, nome, cargo, matrícula e selo Titular/Matricial) e para as Subunidades filhas, com toggle `Pessoas na Árvore / Só Áreas` e suporte integral na exportação PNG/PDF.
 
 - **Correção de `R$ NaN` nos totalizadores da Folha (`Calculations.tsx`, 02/12/2026)**: Coerção numérica `Number(...) || 0` nas somas de `total_earnings`, `total_deductions`, `net_salary` e `fgts_month` (retornados como `string` pelo driver PostgreSQL para colunas `NUMERIC`) e exibição do valor informativo nas rubricas `NEUTRAL` (como `[903] FGTS Mensal do Empregado`).
+
+
+---
+
+### 47.8 Correção do Motor de Cálculo do 13º Salário (Lei 4.090/62, Lei 4.749/65, Decreto 10.854/2021 e Súmulas TST — 02/12/2026)
+
+- **Apuração de Avos (`ThirteenthSalaryCalculator.ts`)**:
+  - Regra estrita de 15 dias efetivamente trabalhados no mês civil (`effectiveWorkedDays >= 15 && absences <= 15`), cobrindo admissão no curso do ano, desligamento (`terminationDate`), meses de 28/29 dias (ex.: 14 faltas em fevereiro derrubam abaixo de 15 dias) e faltas no mês de admissão/desligamento.
+- **1ª Parcela, 2ª Parcela, Adicionais Fixos e Médias (`payrollCalculationService.ts`, `PayrollEngine.ts`)**:
+  - Projeção do ano civil integral (`upToMonth = 12`) na contagem de avos da 1ª Parcela (`THIRTEENTH_1`) — corrigindo a distorção que cortava Dezembro em competências de Novembro (`11/12` em vez de `12/12` para empregados admitidos antes do ano, e `6/12` em vez de `7/12` para admitidos em 25/05).
+  - Incorporação dos adicionais fixos habituais de natureza salarial (`periculosidade`, `insalubridade`, `adicional de função`, `ATS`) na base do 13º (`thirteenthBaseSalary = baseSalary + fixedAdditionals`), mantendo as médias de horas extras/variáveis somadas à base antes da divisão por 12 e multiplicação pelos avos (sem jamais alterar o número de avos), com divisor proporcional aos meses já decorridos na 1ª parcela.
+  - Gravação de `formula_note` e `base_value_note` na Memória de Cálculo para auditoria transparente das rubricas `601` a `607`.
+- **Interface de Holerite (`Calculations.tsx`)**:
+  - Formatação explícita de `X/12 avos` na coluna Referência para rubricas de 13º (`601`, `602`, `604`, `605`, `606`, `607`) e `X dias` para `101`.
+- **Validação**: `128/128` testes do `@couplerh/payroll-core` e `14/14` testes do `@couplerh/web` aprovados, builds `core`, `api` e `web` sem erros.

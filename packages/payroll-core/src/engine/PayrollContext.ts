@@ -103,6 +103,8 @@ export interface PayrollEvent {
   percentage?: number;
   value_type?: 'AMOUNT' | 'PERCENT';
   origin?: string;
+  formula_note?: string;
+  base_value_note?: number;
 }
 
 export interface CalculationMemory {

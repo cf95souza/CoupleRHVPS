@@ -31,23 +31,28 @@ function getDaysInMonth(year: number, month: number): number {
 }
 
 /**
- * Calcula os avos de direito de 13º salário considerando a data de admissão e as faltas injustificadas.
- * Regras (Lei 4.090/62 art. 1º §2º e Decreto 10.854/2021 art. 76):
- * 1. Fração igual ou superior a 15 dias trabalhados no mês civil garante 1 avo (1/12).
- * 2. No mês de admissão: verifica se trabalhou pelo menos 15 dias (ex: 30 - dia + 1 >= 15).
- * 3. Faltas injustificadas superiores a 15 dias no mesmo mês civil acarretam a perda do avo correspondente.
- * 
+ * Calcula os avos de direito de 13º salário considerando a data de admissão, eventual desligamento,
+ * afastamentos não creditados e faltas injustificadas.
+ * Regras (Lei 4.090/62 art. 1º §2º, Decreto 10.854/2021 art. 76 e jurisprudência do TST):
+ * 1. Fração igual ou superior a 15 dias efetivamente trabalhados no mês civil garante 1 avo (1/12).
+ * 2. No mês de admissão ou desligamento: somente conta se houver >= 15 dias computáveis após descontar faltas/afastamentos.
+ * 3. Faltas injustificadas > 15 dias no mês civil ou que reduzam os dias efetivamente trabalhados para < 15 dias
+ *    (ex.: 14 faltas em fevereiro de 28 dias, ou faltas no mês de admissão) acarretam a perda do avo do mês.
+ *
  * @param admissionDate Data de admissão no formato YYYY-MM-DD
  * @param year Ano da competência do 13º
- * @param upToMonth Mês limite para apuração (ex: 12 para 13º integral, ou 11 para 1ª parcela)
+ * @param upToMonth Mês limite para apuração (padrão 12 — ano civil integral)
  * @param monthlyUnjustifiedAbsences Mapa de mês (1-12) para quantidade de faltas injustificadas
+ * @param monthlyNonCreditedLeaveDays Mapa de mês (1-12) para dias de afastamento não creditados pela empresa
+ * @param terminationDate Data de desligamento opcional no formato YYYY-MM-DD
  */
 export function calculateThirteenthAvos(
   admissionDate: string | undefined | null,
   year: number,
   upToMonth: number = 12,
   monthlyUnjustifiedAbsences: Record<number, number> = {},
-  monthlyNonCreditedLeaveDays: Record<number, number> = {}
+  monthlyNonCreditedLeaveDays: Record<number, number> = {},
+  terminationDate?: string | null
 ): ThirteenthAvosResult {
   const monthDetails: ThirteenthMonthDetail[] = [];
   let totalAvos = 0;
@@ -62,6 +67,18 @@ export function calculateThirteenthAvos(
       admYear = parseInt(parts[0], 10);
       admMonth = parseInt(parts[1], 10);
       admDay = parseInt(parts[2], 10);
+    }
+  }
+
+  let termYear = 0;
+  let termMonth = 0;
+  let termDay = 0;
+  if (terminationDate) {
+    const tParts = terminationDate.split('-');
+    if (tParts.length >= 3) {
+      termYear = parseInt(tParts[0], 10);
+      termMonth = parseInt(tParts[1], 10);
+      termDay = parseInt(tParts[2], 10);
     }
   }
 
@@ -82,6 +99,18 @@ export function calculateThirteenthAvos(
       continue;
     }
 
+    // Caso 1b: Desligado em ano anterior ou mês anterior no mesmo ano
+    if (termYear > 0 && (termYear < year || (termYear === year && m > termMonth))) {
+      monthDetails.push({
+        month: m,
+        workedDays: 0,
+        unjustifiedAbsences: absences,
+        hasAvo: false,
+        reason: 'Mês posterior ao desligamento do colaborador',
+      });
+      continue;
+    }
+
     // Caso 2: Mês anterior à admissão no mesmo ano
     if (admYear === year && m < admMonth) {
       monthDetails.push({
@@ -94,65 +123,52 @@ export function calculateThirteenthAvos(
       continue;
     }
 
-    // Caso 3: Mês de admissão no mesmo ano
-    if (admYear === year && m === admMonth) {
-      const baseDays = Math.max(0, daysInCurrentMonth - admDay + 1);
-      const workedDays = Math.max(0, baseDays - leaveNonCredited);
-      if (workedDays >= 15) {
-        if (absences > 15 || (leaveNonCredited > 0 && workedDays - absences < 15)) {
-          monthDetails.push({
-            month: m,
-            workedDays: Math.max(0, workedDays - absences),
-            unjustifiedAbsences: absences,
-            hasAvo: false,
-            reason: `Perda do avo por faltas/afastamento sem remuneração no mês (${absences} faltas, ${leaveNonCredited}d afast. não creditados)`,
-          });
-        } else {
-          totalAvos += 1;
-          monthDetails.push({
-            month: m,
-            workedDays,
-            unjustifiedAbsences: absences,
-            hasAvo: true,
-            reason: `Admitido no mês com ${workedDays} dias computáveis (>= 15 dias)`,
-          });
-        }
-      } else {
-        monthDetails.push({
-          month: m,
-          workedDays,
-          unjustifiedAbsences: absences,
-          hasAvo: false,
-          reason: `Menos de 15 dias computáveis na admissão (${workedDays} dias; ${leaveNonCredited}d afast. sem remuneração)`,
-        });
-      }
-      continue;
-    }
+    // Determina início e fim do vínculo dentro do mês civil (admissão e/ou desligamento no mês)
+    const startDay = admYear === year && m === admMonth ? admDay : 1;
+    const endDay = termYear === year && m === termMonth ? Math.min(daysInCurrentMonth, termDay) : daysInCurrentMonth;
+    const contractDaysInMonth = Math.max(0, endDay - startDay + 1);
+    const effectiveWorkedDays = Math.max(0, contractDaysInMonth - leaveNonCredited - absences);
+    const isAdmissionOrTermMonth = (admYear === year && m === admMonth) || (termYear === year && m === termMonth);
 
-    // Caso 4: Meses após a admissão (ou admitido em ano anterior)
-    const afterLeave = Math.max(0, daysInCurrentMonth - leaveNonCredited);
-    const workedDays = Math.max(0, afterLeave - absences);
-    const lostByAbsences = absences > 15;
-    const lostByLeave = leaveNonCredited > 0 && workedDays < 15;
+    // Regra Lei 4.090/62 art. 1º §2º + TST: precisa de >= 15 dias efetivamente trabalhados E não exceder 15 faltas injustificadas no mês
+    const lostByAbsences = absences > 15 || (absences > 0 && effectiveWorkedDays < 15);
+    const lostByLeave = leaveNonCredited > 0 && effectiveWorkedDays < 15;
+    const hasAvo = effectiveWorkedDays >= 15 && absences <= 15;
 
-    if (lostByAbsences || lostByLeave) {
-      monthDetails.push({
-        month: m,
-        workedDays,
-        unjustifiedAbsences: absences,
-        hasAvo: false,
-        reason: lostByLeave
-          ? `Perda do avo por afastamento previdenciário/suspensão (${leaveNonCredited}d sem crédito empresa; apenas ${workedDays}d computáveis < 15d)`
-          : `Perda do avo por mais de 15 faltas injustificadas no mês (${absences} faltas)`,
-      });
-    } else {
+    if (hasAvo) {
       totalAvos += 1;
       monthDetails.push({
         month: m,
-        workedDays,
+        workedDays: effectiveWorkedDays,
         unjustifiedAbsences: absences,
         hasAvo: true,
-        reason: 'Mês integralmente computado (>= 15 dias de efetivo trabalho)',
+        reason: isAdmissionOrTermMonth
+          ? `Mês de admissão/desligamento com ${effectiveWorkedDays} dias computáveis (>= 15 dias)`
+          : 'Mês integralmente computado (>= 15 dias de efetivo trabalho)',
+      });
+    } else if (lostByLeave) {
+      monthDetails.push({
+        month: m,
+        workedDays: effectiveWorkedDays,
+        unjustifiedAbsences: absences,
+        hasAvo: false,
+        reason: `Perda do avo por afastamento previdenciário/suspensão (${leaveNonCredited}d sem crédito empresa; apenas ${effectiveWorkedDays}d computáveis < 15d)`,
+      });
+    } else if (lostByAbsences) {
+      monthDetails.push({
+        month: m,
+        workedDays: effectiveWorkedDays,
+        unjustifiedAbsences: absences,
+        hasAvo: false,
+        reason: `Perda do avo por faltas injustificadas no mês (${absences} faltas; ${effectiveWorkedDays}d efetivos)`,
+      });
+    } else {
+      monthDetails.push({
+        month: m,
+        workedDays: effectiveWorkedDays,
+        unjustifiedAbsences: absences,
+        hasAvo: false,
+        reason: `Menos de 15 dias trabalhados no mês (${effectiveWorkedDays} dias computáveis < 15 dias)`,
       });
     }
   }

@@ -68,6 +68,7 @@ interface Payslip {
 
 interface PayslipItem {
   id: string;
+  rubric_code?: string;
   rubric_name: string;
   reference: string;
   amount: number;
@@ -570,6 +571,7 @@ export default function () {
         if (data) {
           const items = data.map((i: any) => ({
             id: i.id,
+            rubric_code: i.payroll_rubrics?.code ? String(i.payroll_rubrics.code) : "",
             rubric_name: i.payroll_rubrics 
               ? `[${i.payroll_rubrics.code}] ${i.payroll_rubrics.name}` 
               : "Rubrica Removida",
@@ -1463,7 +1465,17 @@ export default function () {
                                           {item.rubric_name}
                                         </td>
                                         <td className="px-4 py-2 text-right text-slate-500">
-                                          {item.reference}
+                                          {(() => {
+                                            const refNum = Number(item.reference);
+                                            const is13Avos = ['601', '602', '604', '605', '606', '607'].includes(item.rubric_code || '');
+                                            if (is13Avos && Number.isFinite(refNum) && refNum > 0) {
+                                              return `${Math.round(refNum)}/12 avos`;
+                                            }
+                                            if (item.rubric_code === '101' && Number.isFinite(refNum) && refNum > 0 && refNum <= 31) {
+                                              return `${Math.round(refNum)} dias`;
+                                            }
+                                            return item.reference;
+                                          })()}
                                         </td>
                                         <td className="px-4 py-2 text-right text-emerald-700">
                                           {item.type === "EARNING"

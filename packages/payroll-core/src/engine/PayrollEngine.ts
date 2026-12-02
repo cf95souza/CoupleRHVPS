@@ -108,6 +108,7 @@ export class PayrollEngine {
           let percentage = rubric.percentage;
           let divisor = rubric.divisor;
           let hasManualValue = false;
+          let manualBaseNote: number | null = null;
 
           const kind = rubric.rubric_kind ?? (rubric as any).kind;
 
@@ -212,7 +213,12 @@ export class PayrollEngine {
             if (amountEvents.length > 0) {
               hasManualValue = true;
               valorCalculado = amountEvents.reduce((acc, ev) => acc + (ev.manual_value || 0), 0);
-              formulaUsada = valorCalculado === 0 ? 'MANUAL_VALUE_ZERO' : 'MANUAL_VALUE';
+              const customNote = amountEvents.find(ev => ev.formula_note)?.formula_note;
+              const customBase = amountEvents.find(ev => ev.base_value_note !== undefined)?.base_value_note;
+              if (customBase !== undefined) {
+                manualBaseNote = customBase;
+              }
+              formulaUsada = customNote || (valorCalculado === 0 ? 'MANUAL_VALUE_ZERO' : 'MANUAL_VALUE');
             }
           }
 
@@ -436,7 +442,9 @@ export class PayrollEngine {
             this.context.addMemory({
               rubric_id: rubric.id,
               step_name: rubric.name,
-              base_value: calcBaseName && this.context.hasVariable(calcBaseName) ? this.context.getVariable(calcBaseName) : 0,
+              base_value: manualBaseNote !== null
+                ? manualBaseNote
+                : (calcBaseName && this.context.hasVariable(calcBaseName) ? this.context.getVariable(calcBaseName) : 0),
               quantity_used: quantidade,
               percentage_used: percentage || 0,
               parsed_formula: formulaUsada,

@@ -1433,29 +1433,58 @@ export async function calculateSingleContract(
     const is13Comp = period.type === 'THIRTEENTH_COMPLEMENTARY';
     const is13Single = period.type === 'THIRTEENTH_SINGLE';
     const targetYear = is13Comp ? period.year - 1 : period.year;
-    const upToMonth = is13Comp || is13Single ? 12 : period.month || 12;
+    const contractTerminationStr = toDateStr(contract.termination_date) || null;
+
+    // Lei 4.090/62 art. 1º §2º + Lei 4.749/65 art. 2º + Decreto 10.854/2021 art. 78:
+    // Os avos do 13º são apurados pelos meses trabalhados no ano civil (1 a 12, regra dos >= 15 dias).
+    // Na 1ª parcela (paga entre fev e nov), projeta-se o ano civil integral (12 meses) para garantir 50% do 13º devido
+    // (ex.: admitido em ano anterior -> 12/12 ÷ 2 = 50% do salário; admitido em 25/05 -> Jun..Dez = 7/12 ÷ 2).
+    const avosUpToMonth = 12;
+    const averagesUpToMonth = is13Comp || is13Single ? 12 : period.month || 12;
 
     const monthlyNonCreditedLeaves = LeaveImpactCalculator.getMonthlyLeaveNonCreditedDaysForThirteenth(
       contractLeaves,
       targetYear,
-      upToMonth
+      avosUpToMonth
     );
     const monthlyAbsences = data.absencesByContractAndMonth?.get(contract.id) || {};
     const avosResult = calculateThirteenthAvos(
       admissionStr,
       targetYear,
-      upToMonth,
+      avosUpToMonth,
       monthlyAbsences,
-      monthlyNonCreditedLeaves
+      monthlyNonCreditedLeaves,
+      contractTerminationStr
     );
     const avos = avosResult.totalAvos;
 
-    // Súmula 347 TST: Base horária incorpora adicionais habituais fixos do contrato (insalubridade, periculosidade)
+    // Para médias de variáveis na 1ª parcela (ex.: Novembro), o divisor usa os meses efetivamente trabalhados até o mês de referência
+    // (pois Dezembro ainda não ocorreu), evitando diluir a média mensal real de horas extras/comissões do período já fechado.
+    const avosForAverages =
+      averagesUpToMonth < 12
+        ? calculateThirteenthAvos(
+            admissionStr,
+            targetYear,
+            averagesUpToMonth,
+            monthlyAbsences,
+            monthlyNonCreditedLeaves,
+            contractTerminationStr
+          ).totalAvos
+        : avos;
+
+    // Lei 4.090/62 art. 1º §1º + Súmulas 132, 139 e 347 TST:
+    // A base do 13º incorpora salário base + adicionais fixos habituais de natureza salarial (periculosidade, insalubridade, adicional de função, ATS).
     let fixedAdditionals = 0;
     const contractFixedEvents = data.fixedEventsByContract.get(contract.id) || [];
     for (const fe of contractFixedEvents) {
       const rub = rubricsById.get(fe.rubric_id);
-      if (rub && rub.type === 'EARNING') {
+      const isSalaryAdditional =
+        rub &&
+        rub.type === 'EARNING' &&
+        rub.rubric_kind !== 'FAMILY_SALARY' &&
+        rub.code !== '305' &&
+        (rub.incidencias?.inss || rub.incidencias?.fgts || rub.incidencias?.media_13 || rub.include_in_13th_avg);
+      if (isSalaryAdditional) {
         if (fe.value_type === 'PERCENT') {
           const refBase =
             rub.calculation_base === 'SALARIO_MINIMO'
@@ -1470,8 +1499,10 @@ export async function calculateSingleContract(
         }
       }
     }
+    const thirteenthBaseSalary = addMoney(baseSalary, fixedAdditionals);
 
-    // FOLHA-10 + FOLHA-12: Médias automáticas de variáveis do ano-base para 13º
+    // FOLHA-10 + FOLHA-12: Médias automáticas de variáveis (HE, noturno, comissões, DSR) do ano-base para 13º
+    // Horas extras NÃO aumentam os avos; entram como média mensal somada à base antes de dividir por 12 e multiplicar pelos avos.
     const histEntries = data.historicalAveragesByContract?.get(contract.id) || [];
     const { diasUteis, diasInuteis } = getCalendarDaysForContract(data, contract);
     const avg13Res =
@@ -1479,11 +1510,11 @@ export async function calculateSingleContract(
         ? AveragesCalculator.calculate({
             target: 'THIRTEENTH',
             referenceYear: targetYear,
-            referenceMonth: upToMonth,
-            currentHourlyBase: addMoney(baseSalary, fixedAdditionals),
+            referenceMonth: averagesUpToMonth,
+            currentHourlyBase: thirteenthBaseSalary,
             divisor: Number(contract.monthly_hours || 220),
             windowMode: 'CALENDAR_YEAR',
-            monthsWorkedInWindow: avos > 0 ? avos : 12,
+            monthsWorkedInWindow: avosForAverages > 0 ? avosForAverages : Math.max(1, avos),
             monthlyIndexRate: Number(cct?.average_monetary_index_rate || 0),
             diasUteis,
             diasInuteis,
@@ -1498,26 +1529,43 @@ export async function calculateSingleContract(
       const includeAvgIn13th1 = cct?.include_averages_in_13th_first_installment ?? true;
       const effectiveAverages = includeAvgIn13th1 ? variableAverages : 0;
 
-      const vals = calculateThirteenthValues(baseSalary, effectiveAverages, avos, 'THIRTEENTH_1');
+      const vals = calculateThirteenthValues(thirteenthBaseSalary, effectiveAverages, avos, 'THIRTEENTH_1');
       const priorAdvance = data.thirteenthAdvancesByContract[contract.id]?.amount || 0;
 
       if (r601 && avos > 0) {
         // Se já recebeu adiantamento anteriormente (ex: em férias), abate do valor da 1ª parcela
         const remainingToPay = Math.max(0, subtractMoney(vals.firstInstallmentGross, priorAdvance));
         if (remainingToPay > 0) {
-          const basePortion = vals.firstInstallmentBase ?? round2((round2((baseSalary / 12) * avos)) / 2);
-          const avgPortion = vals.firstInstallmentAverages ?? round2((round2((effectiveAverages / 12) * avos)) / 2);
+          const basePortion = vals.firstInstallmentBase ?? round2((round2((thirteenthBaseSalary / 12) * avos)) / 2);
 
           const payBase = Math.min(basePortion, remainingToPay);
           const payAvg = subtractMoney(remainingToPay, payBase);
 
           if (payBase > 0) {
-            eventos.push({ rubric_id: r601.id, manual_value: payBase, quantity: avos });
+            eventos.push({
+              rubric_id: r601.id,
+              manual_value: payBase,
+              quantity: avos,
+              base_value_note: thirteenthBaseSalary,
+              formula_note: `(Base R$ ${thirteenthBaseSalary.toFixed(2)} ÷ 12) × ${avos} avos ÷ 2${priorAdvance > 0 ? ` - Adiant. R$ ${priorAdvance.toFixed(2)}` : ''}`,
+            });
           }
           if (payAvg > 0 && r604) {
-            eventos.push({ rubric_id: r604.id, manual_value: payAvg, quantity: avos });
+            eventos.push({
+              rubric_id: r604.id,
+              manual_value: payAvg,
+              quantity: avos,
+              base_value_note: effectiveAverages,
+              formula_note: `(Média Variáveis R$ ${effectiveAverages.toFixed(2)} ÷ 12) × ${avos} avos ÷ 2`,
+            });
           } else if (payAvg > 0) {
-            eventos.push({ rubric_id: r601.id, manual_value: remainingToPay, quantity: avos });
+            eventos.push({
+              rubric_id: r601.id,
+              manual_value: remainingToPay,
+              quantity: avos,
+              base_value_note: vals.baseRemunerationWithAverages,
+              formula_note: `(Base+Médias R$ ${vals.baseRemunerationWithAverages.toFixed(2)} ÷ 12) × ${avos} avos ÷ 2`,
+            });
           }
         }
       }
@@ -1526,7 +1574,7 @@ export async function calculateSingleContract(
       fgtsBaseAlreadyTaxed = advInfo.fgtsBase;
 
       const vals = calculateThirteenthValues(
-        baseSalary,
+        thirteenthBaseSalary,
         variableAverages,
         avos,
         period.type === 'THIRTEENTH_SINGLE' ? 'THIRTEENTH_SINGLE' : 'THIRTEENTH_2',
@@ -1536,13 +1584,13 @@ export async function calculateSingleContract(
       // Proporcional 13º Salário-Maternidade dedutível na DCTFWeb (Decreto 3.048/99 art. 96)
       if (avos > 0 && contractLeaves.length > 0) {
         let maternity120DaysInYear = 0;
-        for (let m = 1; m <= upToMonth; m++) {
+        for (let m = 1; m <= avosUpToMonth; m++) {
           const mImpact = LeaveImpactCalculator.calculatePeriodImpact({
             leaves: contractLeaves,
             periodYear: targetYear,
             periodMonth: m,
             baseEligibleDays: 30,
-            baseSalary,
+            baseSalary: thirteenthBaseSalary,
           });
           maternity120DaysInYear += mImpact.maternityDeductibleDays;
         }
@@ -1568,33 +1616,63 @@ export async function calculateSingleContract(
 
       if (inssAnnualBonus > 0 && r607) {
         const compResult = calculateThirteenthWorkAccidentComplement({
-          baseSalary,
+          baseSalary: thirteenthBaseSalary,
           variableAverages,
           companyAvos: avos,
           inssAnnualBonusAmount: inssAnnualBonus,
         });
         if (compResult.complementAmount > 0) {
-          eventos.push({ rubric_id: r607.id, manual_value: compResult.complementAmount, quantity: Math.max(0, 12 - avos) });
+          eventos.push({
+            rubric_id: r607.id,
+            manual_value: compResult.complementAmount,
+            quantity: Math.max(0, 12 - avos),
+            base_value_note: compResult.fullYearThirteenthGross,
+            formula_note: compResult.formulaDescription,
+          });
         }
       }
 
       const r602 = rubricsByCode.get('602');
       const r604 = rubricsByCode.get('604');
-      const baseThirteenthOnly = round2((baseSalary / 12) * avos);
+      const baseThirteenthOnly = round2((thirteenthBaseSalary / 12) * avos);
       const averagesThirteenthPortion = subtractMoney(vals.secondInstallmentGross, baseThirteenthOnly);
 
       if (r602 && avos > 0) {
         if (r604 && averagesThirteenthPortion > 0) {
-          eventos.push({ rubric_id: r602.id, manual_value: baseThirteenthOnly, quantity: avos });
-          eventos.push({ rubric_id: r604.id, manual_value: averagesThirteenthPortion, quantity: avos });
+          eventos.push({
+            rubric_id: r602.id,
+            manual_value: baseThirteenthOnly,
+            quantity: avos,
+            base_value_note: thirteenthBaseSalary,
+            formula_note: `(Base R$ ${thirteenthBaseSalary.toFixed(2)} ÷ 12) × ${avos} avos`,
+          });
+          eventos.push({
+            rubric_id: r604.id,
+            manual_value: averagesThirteenthPortion,
+            quantity: avos,
+            base_value_note: variableAverages,
+            formula_note: `(Média Variáveis R$ ${variableAverages.toFixed(2)} ÷ 12) × ${avos} avos`,
+          });
         } else {
-          eventos.push({ rubric_id: r602.id, manual_value: vals.secondInstallmentGross, quantity: avos });
+          eventos.push({
+            rubric_id: r602.id,
+            manual_value: vals.secondInstallmentGross,
+            quantity: avos,
+            base_value_note: vals.baseRemunerationWithAverages,
+            formula_note: `(Base R$ ${vals.baseRemunerationWithAverages.toFixed(2)} ÷ 12) × ${avos} avos`,
+          });
         }
       }
       if (vals.advanceDeduction > 0) {
         const r603 = rubricsByCode.get('603');
         if (r603) {
-          eventos.push({ rubric_id: r603.id, manual_value: vals.advanceDeduction, quantity: 1 });
+          eventos.push({
+            rubric_id: r603.id,
+            manual_value: vals.advanceDeduction,
+            quantity: 1,
+            base_value_note: vals.advanceDeduction,
+            formula_note: `Dedução 1ª Parcela / Adiantamento 13º pago no ano`,
+          });
         }
       }
     } else {
@@ -1604,7 +1682,7 @@ export async function calculateSingleContract(
         return { skipped: true };
       }
       const effectiveAvos = avos > 0 ? avos : prev2.avos;
-      const recalculatedGross = round2(((baseSalary + variableAverages) / 12) * effectiveAvos);
+      const recalculatedGross = round2(((thirteenthBaseSalary + variableAverages) / 12) * effectiveAvos);
       const diffGross = subtractMoney(recalculatedGross, prev2.gross);
 
       if (Math.abs(diffGross) < 0.01) {
@@ -1623,12 +1701,24 @@ export async function calculateSingleContract(
       if (diffGross > 0) {
         const r605 = rubricsByCode.get('605');
         if (r605) {
-          eventos.push({ rubric_id: r605.id, manual_value: diffGross, quantity: effectiveAvos });
+          eventos.push({
+            rubric_id: r605.id,
+            manual_value: diffGross,
+            quantity: effectiveAvos,
+            base_value_note: recalculatedGross,
+            formula_note: `Ajuste 13º Janeiro: Recalculado R$ ${recalculatedGross.toFixed(2)} - Pago Dez R$ ${prev2.gross.toFixed(2)}`,
+          });
         }
       } else {
         const r606 = rubricsByCode.get('606');
         if (r606) {
-          eventos.push({ rubric_id: r606.id, manual_value: Math.abs(diffGross), quantity: effectiveAvos });
+          eventos.push({
+            rubric_id: r606.id,
+            manual_value: Math.abs(diffGross),
+            quantity: effectiveAvos,
+            base_value_note: recalculatedGross,
+            formula_note: `Ajuste 13º a Maior Janeiro: Pago Dez R$ ${prev2.gross.toFixed(2)} - Recalculado R$ ${recalculatedGross.toFixed(2)}`,
+          });
         }
       }
     }

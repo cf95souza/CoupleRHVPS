@@ -153,4 +153,36 @@ describe('FOLHA-12: 13º Salário Enterprise (Nov + Dez + Complementar Janeiro)'
     expect(res.advanceDeduction).toBe(2500);
     expect(res.netPayable).toBe(3500);
   });
+
+  it('Regras TST / Lei 4.090/62: contagem exata de avos por meses trabalhados (>= 15 dias), faltas em fev/admissão e médias de HE na base', () => {
+    // 1. Admitido em ano anterior (01/03/2025): 12/12 avos -> 1ª parcela = 50% de R$ 2.940 = R$ 1.470,00
+    const avosKauan = calculateThirteenthAvos('2025-03-01', 2026, 12);
+    expect(avosKauan.totalAvos).toBe(12);
+    const p1Kauan = calculateThirteenthValues(2940, 0, avosKauan.totalAvos, 'THIRTEENTH_1');
+    expect(p1Kauan.firstInstallmentGross).toBe(1470);
+
+    // 2. Admitido em 25/05/2026 (Maio = 7 dias < 15d -> não conta; Jun..Dez = 7/12 avos)
+    const avosLukas = calculateThirteenthAvos('2026-05-25', 2026, 12);
+    expect(avosLukas.totalAvos).toBe(7);
+    const p1Lukas = calculateThirteenthValues(1790, 0, avosLukas.totalAvos, 'THIRTEENTH_1');
+    expect(p1Lukas.totalThirteenthGross).toBe(1044.17);
+    expect(p1Lukas.firstInstallmentGross).toBe(522.09);
+
+    // 3. Exemplo TST: Salário R$ 2.400 + Média HE R$ 200 = Base R$ 2.600 com 6/12 avos -> R$ 1.300,00 bruto
+    const resTst = calculateThirteenthValues(2400, 200, 6, 'THIRTEENTH_2');
+    expect(resTst.baseRemunerationWithAverages).toBe(2600);
+    expect(resTst.totalThirteenthGross).toBe(1300);
+
+    // 4. Fevereiro (28 dias) com 14 faltas -> apenas 14 dias efetivos (< 15d) -> perde o avo (11/12)
+    const avosFev = calculateThirteenthAvos('2024-01-01', 2026, 12, { 2: 14 });
+    expect(avosFev.totalAvos).toBe(11);
+
+    // 5. Admissão 10/03 (22 dias no mês) com 8 faltas -> 14 dias efetivos (< 15d) -> perde Março -> 9/12
+    const avosAdmFaltas = calculateThirteenthAvos('2026-03-10', 2026, 12, { 3: 8 });
+    expect(avosAdmFaltas.totalAvos).toBe(9);
+
+    // 6. Desligamento em 14/10 (14 dias < 15d) -> Jan..Set = 9/12
+    const avosTerm = calculateThirteenthAvos('2024-01-01', 2026, 12, {}, {}, '2026-10-14');
+    expect(avosTerm.totalAvos).toBe(9);
+  });
 });
