@@ -29,7 +29,7 @@ export const WorkerOption = {} as const;
 
 export interface UpdateUserAccessPayload {
   tenant_user_id: string;
-  role: UserRole;
+  role: string;
   role_id: string | null;
   worker_id: string | null;
   scope_mode?: 'ALL' | 'RESTRICTED' | 'OWN_TEAM' | 'SELF_ONLY';
@@ -204,34 +204,17 @@ export const UserManagementService = {
   },
 
   /**
-   * Atualiza permissões, papel, status ativo e colaborador vinculado do usuário
+   * Atualiza permissões, papel (padrão ou customizado), escopo, status ativo e colaborador vinculado do usuário
    */
   async updateUserAccess(payload: UpdateUserAccessPayload): Promise<void> {
     try {
-      // 1. Tentar RPC segura
-      const { error: rpcError } = await supabase.rpc('update_tenant_user_access', {
-        p_tenant_user_id: payload.tenant_user_id,
-        p_role: payload.role,
-        p_role_id: payload.role_id || null,
-        p_worker_id: payload.worker_id || null,
-        p_is_active: payload.is_active,
+      await apiClient.patch(`/api/v1/users/tenant-access/${payload.tenant_user_id}`, {
+        role: payload.role,
+        roleId: payload.role_id || null,
+        workerId: payload.worker_id || null,
+        scopeMode: payload.scope_mode || 'ALL',
+        isActive: payload.is_active,
       });
-
-      if (!rpcError) return;
-
-      // 2. Fallback direto caso RPC não exista
-      const { error: updateError } = await supabase
-        .from('tenant_users')
-        .update({
-          role: payload.role,
-          role_id: payload.role_id,
-          worker_id: payload.worker_id,
-          scope_mode: payload.scope_mode || 'ALL',
-          is_active: payload.is_active,
-        })
-        .eq('id', payload.tenant_user_id);
-
-      if (updateError) throw updateError;
     } catch (err) {
       console.error("Erro ao atualizar acesso do usuário:", err);
       throw err;

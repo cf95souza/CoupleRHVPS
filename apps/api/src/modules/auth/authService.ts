@@ -143,9 +143,12 @@ export class AuthService {
     const tenantRes = await this.pool.query(tenantQuery, [user.id]);
 
     const tenantUser = tenantRes.rows[0];
-    const role = tenantUser?.role || 'system_admin';
-    const tenantId = tenantUser?.tenant_id || null;
-    const tenantName = tenantUser?.tenant_name || null;
+    if (!tenantUser) {
+      throw new Error('Seu acesso a esta organização está desativado ou sem vínculo ativo. Contate o administrador.');
+    }
+    const role = tenantUser.role;
+    const tenantId = tenantUser.tenant_id || null;
+    const tenantName = tenantUser.tenant_name || null;
 
     // 7. Checa status de MFA do usuário e exigências de perfil do tenant
     const userMfaStatus = await this.mfaService.getUserMfaStatus(user.id);

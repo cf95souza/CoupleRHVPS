@@ -13,8 +13,9 @@ import type { UserRole } from "../../../services/security/rbacService";
 interface RoleOption {
   id: string;
   name: string;
+  slug?: string;
   description: string;
-  is_system_role: boolean;
+  is_system_role?: boolean;
 }
 
 interface EditUserModalProps {
@@ -35,7 +36,7 @@ export default function EditUserModal({
   onSuccess
 }: EditUserModalProps) {
   const [selectedRoleId, setSelectedRoleId] = useState<string>("");
-  const [selectedRoleEnum, setSelectedRoleEnum] = useState<UserRole>("employee");
+  const [selectedRoleEnum, setSelectedRoleEnum] = useState<string>("employee");
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>("");
   const [scopeMode, setScopeMode] = useState<'ALL' | 'RESTRICTED' | 'OWN_TEAM' | 'SELF_ONLY'>('ALL');
   const [isActive, setIsActive] = useState<boolean>(true);
@@ -59,7 +60,7 @@ export default function EditUserModal({
     setSelectedRoleId(roleId);
     const foundRole = roles.find(r => r.id === roleId);
     if (foundRole) {
-      setSelectedRoleEnum(resolveRoleEnum(foundRole.name));
+      setSelectedRoleEnum(foundRole.slug || resolveRoleEnum(foundRole.name));
     }
   };
 

@@ -225,7 +225,7 @@ export default function CreateUserModal({
     try {
       setLoading(true);
       const selectedRole = roles.find((r) => r.id === roleId);
-      const effectiveRole = resolveRoleEnum(selectedRole?.slug || selectedRole?.name);
+      const effectiveRole = selectedRole?.slug || resolveRoleEnum(selectedRole?.name);
 
       await apiClient.post("/api/v1/users", {
         full_name: fullName.trim(),

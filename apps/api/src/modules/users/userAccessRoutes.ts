@@ -25,7 +25,9 @@ const createUserSchema = z.object({
 
 const updateAccessSchema = z.object({
   role: z.string().min(1, 'O papel é obrigatório.'),
+  roleId: z.string().uuid().nullable().optional(),
   workerId: z.string().uuid().nullable().optional(),
+  scopeMode: z.enum(['ALL', 'RESTRICTED', 'OWN_TEAM', 'SELF_ONLY']).optional(),
   isActive: z.boolean().default(true),
 });
 
@@ -307,7 +309,7 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
         });
       }
 
-      const { role, workerId, isActive } = parseResult.data;
+      const { role, roleId, workerId, scopeMode, isActive } = parseResult.data;
 
       if (!request.withContext) {
         return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
@@ -316,9 +318,23 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
       try {
         const result = await request.withContext(async (client) => {
           const { rows } = await client.query(
-            'SELECT public.update_tenant_user_access($1, $2, $3, $4) AS res;',
-            [id, role, workerId || null, isActive]
+            'SELECT public.update_tenant_user_access($1::uuid, $2::text, $3::uuid, $4::boolean, $5::uuid, $6::text) AS res;',
+            [id, role, workerId || null, isActive, roleId || null, scopeMode || null]
           );
+
+          // Se o usuário foi desativado, revoga imediatamente todas as sessões ativas dele
+          if (!isActive) {
+            await client.query(
+              `UPDATE public.user_sessions s
+               SET revoked_at = NOW()
+               FROM public.tenant_users tu
+               WHERE tu.id = $1::uuid
+                 AND s.user_id = tu.user_id
+                 AND s.revoked_at IS NULL;`,
+              [id]
+            );
+          }
+
           return rows[0]?.res;
         });
 

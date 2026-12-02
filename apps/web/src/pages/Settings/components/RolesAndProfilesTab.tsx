@@ -22,10 +22,21 @@ import {
 interface Role {
   id: string;
   name: string;
+  slug?: string;
   description: string;
   is_system_role?: boolean;
   is_system?: boolean;
 }
+
+const PERMISSION_CATEGORY_LABELS: Record<string, string> = {
+  ORGANIZATION: 'Organização & Colaboradores',
+  TIME_TRACKING: 'Ponto & Jornadas',
+  COMPENSATION_PAYROLL: 'Folha & Remuneração',
+  DHO_PEOPLE: 'DHO & Gestão de Pessoas',
+  OCCUPATIONAL_HEALTH_SST: 'Saúde & SST',
+  ACCOUNTING_FISCAL: 'Contabilidade & eSocial',
+  GOVERNANCE_SYSTEM: 'Governança & Sistema',
+};
 
 interface Permission {
   slug: string;
@@ -79,15 +90,26 @@ export default function RolesAndProfilesTab() {
     try {
       setLoading(true);
 
-      // 1. Fetch Roles via REST ou DataBridge
-      const { data: rolesData, error: rolesError } = await supabase
-        .from('roles')
-        .select('*')
-        .order('name');
-      if (rolesError) throw rolesError;
-      
-      const normalizedRoles = (rolesData || []).map((r: any) => ({
+      // 1. Fetch Roles via REST oficial (com contexto RLS do tenant)
+      let rawRoles: any[] = [];
+      const rolesApiRes = await apiClient
+        .get<{ success: boolean; roles?: any[]; data?: any[] }>('/api/v1/auth/roles')
+        .catch(() => null);
+      if (Array.isArray(rolesApiRes?.roles)) {
+        rawRoles = rolesApiRes.roles;
+      } else {
+        const { data: rolesData, error: rolesError } = await supabase
+          .from('roles')
+          .select('*')
+          .order('name');
+        if (rolesError) throw rolesError;
+        rawRoles = rolesData || [];
+      }
+
+      const normalizedRoles: Role[] = rawRoles.map((r: any) => ({
         ...r,
+        slug: r.slug || undefined,
+        description: r.description || '',
         is_system_role: r.is_system === true || r.is_system_role === true,
       }));
       setRoles(normalizedRoles);
@@ -96,13 +118,32 @@ export default function RolesAndProfilesTab() {
         setSelectedRoleId(normalizedRoles[0].id);
       }
 
-      // 2. Fetch Permissions
-      const { data: permsData, error: permsError } = await supabase
-        .from('permissions')
-        .select('*')
-        .order('module, name');
-      if (permsError) throw permsError;
-      setPermissions(permsData || []);
+      // 2. Fetch Permissions via catálogo oficial (mapeia category -> module legível)
+      let rawPerms: any[] = [];
+      const permsApiRes = await apiClient
+        .get<{ success: boolean; permissions?: any[] }>('/api/v1/auth/permissions/catalog')
+        .catch(() => null);
+      if (Array.isArray(permsApiRes?.permissions)) {
+        rawPerms = permsApiRes.permissions;
+      } else {
+        const { data: permsData, error: permsError } = await supabase
+          .from('permissions')
+          .select('*')
+          .order('category, name');
+        if (permsError) throw permsError;
+        rawPerms = permsData || [];
+      }
+
+      const normalizedPerms: Permission[] = rawPerms.map((p: any) => {
+        const rawCat = String(p.category || p.module || 'GERAL').toUpperCase();
+        return {
+          slug: p.slug,
+          name: p.name,
+          module: PERMISSION_CATEGORY_LABELS[rawCat] || p.module || p.category || 'Geral',
+          description: p.description || '',
+        };
+      });
+      setPermissions(normalizedPerms);
 
       // 3. Fetch Enriched Users, Workers and Companies
       const [enrichedUsers, availableWorkers, companiesRes] = await Promise.all([
@@ -115,8 +156,8 @@ export default function RolesAndProfilesTab() {
 
       setUsers(enrichedUsers);
       setWorkers(availableWorkers);
-      if (companiesRes?.data?.data && Array.isArray(companiesRes.data.data)) {
-        setCompanies(companiesRes.data.data);
+      if (Array.isArray(companiesRes?.data)) {
+        setCompanies(companiesRes.data);
       } else {
         const { data: compFallback } = await supabase
           .from('companies')
@@ -135,9 +176,15 @@ export default function RolesAndProfilesTab() {
 
   const fetchRolePermissions = async (roleId: string) => {
     try {
-      const res = await apiClient.get<{ success: boolean; permissions: string[] }>(`/api/v1/auth/roles/${roleId}/permissions`);
-      if (res && res.data && Array.isArray(res.data.permissions)) {
-        setRolePermissions(res.data.permissions);
+      const res = await apiClient.get<{ success: boolean; permissions?: string[]; data?: { permissions?: string[] } }>(`/api/v1/auth/roles/${roleId}/permissions`);
+      const permsList = Array.isArray(res?.permissions)
+        ? res.permissions
+        : Array.isArray(res?.data?.permissions)
+          ? res.data.permissions
+          : null;
+
+      if (permsList) {
+        setRolePermissions(permsList);
       } else {
         // Fallback dataBridge
         const { data, error } = await supabase
@@ -158,14 +205,18 @@ export default function RolesAndProfilesTab() {
       setLoadingSessions(true);
       const res = await apiClient.get<{ 
         success: boolean; 
-        currentSessionId: string; 
-        sessions: SessionItem[] 
+        currentSessionId?: string; 
+        sessions?: SessionItem[];
+        data?: { currentSessionId?: string; sessions?: SessionItem[] };
       }>('/api/v1/auth/sessions?all=true');
 
-      if (res && res.data) {
-        setSessions(res.data.sessions || []);
-        setCurrentSessionId(res.data.currentSessionId || null);
-      }
+      const sessionsList = Array.isArray(res?.sessions)
+        ? res.sessions
+        : Array.isArray(res?.data?.sessions)
+          ? res.data.sessions
+          : [];
+      setSessions(sessionsList);
+      setCurrentSessionId(res?.currentSessionId || res?.data?.currentSessionId || null);
     } catch (err) {
       console.error("Erro ao carregar sessões ativas:", err);
       toast.error("Falha ao listar sessões ativas.");

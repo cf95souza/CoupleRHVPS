@@ -26,12 +26,12 @@ const NAV_SECTIONS: Array<{
     label: 'Operações de DP',
     items: [
       { to: '/dashboard', icon: LayoutDashboard, label: 'Painel Geral', permission: 'view_dashboard' },
-      { to: '/colaboradores', icon: Users, label: 'Colaboradores & Admissão', permission: 'view_employees' },
-      { to: '/organizacao', icon: Building2, label: 'Estrutura Organizacional', permission: 'manage_org_structure' },
-      { to: '/ponto', icon: Watch, label: 'Ponto & Jornadas', permission: 'view_time_tracking' },
-      { to: '/folha', icon: Calculator, label: 'Folha de Pagamento', permission: 'calculate_payroll' },
-      { to: '/documentos', icon: FolderLock, label: 'Central de Documentos', permission: 'manage_documents' },
-      { to: '/integracoes', icon: Network, label: 'Exportações & Integrações', permission: 'manage_esocial' },
+      { to: '/colaboradores', icon: Users, label: 'Colaboradores & Admissão', permission: ['view_employees', 'manage_employees', 'manage_terminations'] },
+      { to: '/organizacao', icon: Building2, label: 'Estrutura Organizacional', permission: ['manage_org_structure', 'manage_companies', 'manage_unions'] },
+      { to: '/ponto', icon: Watch, label: 'Ponto & Jornadas', permission: ['view_time_tracking', 'manage_time_tracking', 'approve_team_requests', 'close_time_period', 'export_time_fiscal'] },
+      { to: '/folha', icon: Calculator, label: 'Folha de Pagamento', permission: ['calculate_payroll', 'view_payslips', 'manage_payroll_events', 'manage_rubrics', 'manage_vacations', 'manage_leaves', 'manage_benefits', 'manage_loans', 'close_payroll', 'reopen_payroll'] },
+      { to: '/documentos', icon: FolderLock, label: 'Central de Documentos', permission: ['manage_documents', 'approve_personal_docs'] },
+      { to: '/integracoes', icon: Network, label: 'Exportações & Integrações', permission: ['manage_esocial', 'view_sst', 'manage_sst', 'view_payroll_accounting', 'export_financial_reports'] },
     ]
   },
   {
@@ -49,7 +49,7 @@ const NAV_SECTIONS: Array<{
     items: [
       { to: '/implantacao', icon: UploadCloud, label: 'Implantação / Carga', permission: ['manage_settings', 'calculate_payroll'] },
       { to: '/auditoria', icon: ShieldCheck, label: 'Auditoria de Ações', permission: 'view_audit_logs' },
-      { to: '/configuracoes', icon: Settings, label: 'Configurações Globais', permission: ['manage_settings', 'manage_roles'] },
+      { to: '/configuracoes', icon: Settings, label: 'Configurações Globais', permission: ['manage_settings', 'manage_roles', 'manage_users'] },
       { to: '/configuracoes/tabelas-legais', icon: Scale, label: 'Parâmetros Legais', permission: 'manage_legal_parameters' },
       { to: '/ajuda', icon: HelpCircle, label: 'Central de Ajuda' },
     ]

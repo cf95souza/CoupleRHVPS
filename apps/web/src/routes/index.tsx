@@ -78,7 +78,7 @@ export function AppRoutes() {
               <Route path="/dashboard" element={<Dashboard />} />
 
               {/* 2. Colaboradores & Admissão */}
-              <Route element={<RequirePermission permission="view_employees" />}>
+              <Route element={<RequirePermission permission={['view_employees', 'manage_employees', 'manage_terminations']} />}>
                 <Route path="/colaboradores" element={<EmployeesHub />} />
                 <Route path="/funcionarios/novo" element={<EmployeeProfile />} />
                 <Route path="/funcionarios/:id" element={<EmployeeProfile />} />
@@ -94,7 +94,7 @@ export function AppRoutes() {
               <Route path="/desligamentos" element={<Navigate to="/colaboradores?tab=desligamentos" replace />} />
               
               {/* 3. Estrutura Organizacional */}
-              <Route element={<RequirePermission permission="manage_org_structure" />}>
+              <Route element={<RequirePermission permission={['manage_org_structure', 'manage_companies', 'manage_unions']} />}>
                 <Route path="/organizacao" element={<OrganizationHub />} />
                 
                 {/* Formulários Filhos de Organização */}
@@ -125,7 +125,7 @@ export function AppRoutes() {
               <Route path="/sindicatos" element={<Navigate to="/organizacao?tab=sindicatos" replace />} />
 
               {/* 4. Ponto & Jornadas */}
-              <Route element={<RequirePermission permission="view_time_tracking" />}>
+              <Route element={<RequirePermission permission={['view_time_tracking', 'manage_time_tracking', 'approve_team_requests', 'close_time_period', 'export_time_fiscal']} />}>
                 <Route path="/ponto" element={<TimeTrackingHub />} />
               </Route>
               <Route element={<RequirePermission permission="manage_time_tracking" />}>
@@ -144,7 +144,7 @@ export function AppRoutes() {
               <Route path="/feriados" element={<Navigate to="/ponto?tab=feriados" replace />} />
 
               {/* 5. Folha de Pagamento */}
-              <Route element={<RequirePermission permission="calculate_payroll" />}>
+              <Route element={<RequirePermission permission={['calculate_payroll', 'view_payslips', 'manage_payroll_events', 'manage_rubrics', 'manage_vacations', 'manage_leaves', 'manage_benefits', 'manage_loans', 'close_payroll', 'reopen_payroll']} />}>
                 <Route path="/folha" element={<PayrollHub />} />
               </Route>
               <Route element={<RequirePermission permission="manage_vacations" />}>
@@ -169,7 +169,7 @@ export function AppRoutes() {
               <Route path="/beneficios" element={<Navigate to="/folha?tab=beneficios" replace />} />
 
               {/* 6. Central de Documentos */}
-              <Route element={<RequirePermission permission="manage_documents" />}>
+              <Route element={<RequirePermission permission={['manage_documents', 'approve_personal_docs']} />}>
                 <Route path="/documentos" element={<DocumentsHub />} />
               </Route>
 
@@ -194,7 +194,7 @@ export function AppRoutes() {
               <Route path="/documentos/templates" element={<Navigate to="/documentos?tab=modelos" replace />} />
 
               {/* 7. Exportações & Integrações */}
-              <Route element={<RequirePermission permission="manage_esocial" />}>
+              <Route element={<RequirePermission permission={['manage_esocial', 'view_sst', 'manage_sst', 'view_payroll_accounting', 'export_financial_reports']} />}>
                 <Route path="/integracoes" element={<IntegrationsHub />} />
               </Route>
 
@@ -210,7 +210,7 @@ export function AppRoutes() {
               <Route element={<RequirePermission permission="view_audit_logs" />}>
                 <Route path="/auditoria" element={<LogViewer />} />
               </Route>
-              <Route element={<RequirePermission permission={['manage_settings', 'manage_roles']} />}>
+              <Route element={<RequirePermission permission={['manage_settings', 'manage_roles', 'manage_users']} />}>
                 <Route path="/configuracoes" element={<SettingsDashboard />} />
               </Route>
               <Route element={<RequirePermission permission="manage_legal_parameters" />}>

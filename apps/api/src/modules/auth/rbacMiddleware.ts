@@ -40,12 +40,15 @@ export async function getUserPermissions(
     return rows.map((r: { slug: string }) => r.slug);
   }
 
-  // 2. Consulta permissões atribuídas ao papel do usuário
+  // 2. Consulta permissões atribuídas ao papel do usuário (estritamente pelo role_id quando definido)
   const { rows } = await client.query(
     `SELECT DISTINCT p.slug
      FROM public.tenant_users tu
      JOIN public.users u ON u.id = tu.user_id
-     LEFT JOIN public.roles r ON r.id = tu.role_id
+     LEFT JOIN public.roles r ON (
+       (tu.role_id IS NOT NULL AND r.id = tu.role_id)
+       OR (tu.role_id IS NULL AND r.tenant_id IS NULL AND r.slug = tu.role)
+     )
      LEFT JOIN public.role_permissions rp ON rp.role_id = r.id
      LEFT JOIN public.permissions p ON p.id = rp.permission_id
      WHERE tu.user_id = $1::uuid

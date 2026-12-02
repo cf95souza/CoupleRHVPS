@@ -497,20 +497,25 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       if (request.user!.role === 'system_admin') {
         const { rows } = await dbPool.query('SELECT slug FROM public.permissions ORDER BY slug;');
         permissions = rows.map((r: { slug: string }) => r.slug);
-      } else if (request.user!.tenant_id) {
-        const client = await dbPool.connect();
-        try {
-          permissions = await getUserPermissions(client, request.user!.sub, request.user!.tenant_id, request.user!.role);
+      } else if (request.user!.tenant_id && request.withContext) {
+        const meta = await request.withContext(async (client) => {
+          const perms = await getUserPermissions(
+            client,
+            request.user!.sub,
+            request.user!.tenant_id!,
+            request.user!.role
+          );
           const { rows: tu } = await client.query(
-            'SELECT scope_mode FROM public.tenant_users WHERE tenant_id = $1 AND user_id = $2;',
+            'SELECT scope_mode FROM public.tenant_users WHERE tenant_id = $1::uuid AND user_id = $2::uuid;',
             [request.user!.tenant_id, request.user!.sub]
           );
-          if (tu.length > 0 && tu[0].scope_mode) {
-            scopeMode = tu[0].scope_mode;
-          }
-        } finally {
-          client.release();
-        }
+          return {
+            perms,
+            scopeMode: tu.length > 0 && tu[0].scope_mode ? tu[0].scope_mode : 'ALL',
+          };
+        });
+        permissions = meta.perms;
+        scopeMode = meta.scopeMode;
       }
 
       return {
@@ -866,23 +871,31 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
   /**
    * GET /api/v1/auth/roles/:id/permissions
-   * Retorna os slugs das permissões de um papel
+   * Retorna os slugs das permissões de um papel (com contexto RLS do tenant)
    */
   app.get('/roles/:id/permissions', { preHandler: [authenticate] }, async (request, reply) => {
     const { id } = request.params as { id: string };
 
+    if (!request.withContext) {
+      return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+    }
+
     try {
-      const { rows } = await dbPool.query(
-        `SELECT p.slug
-         FROM public.role_permissions rp
-         JOIN public.permissions p ON p.id = rp.permission_id
-         WHERE rp.role_id = $1::uuid;`,
-        [id]
-      );
+      const permissions = await request.withContext(async (client) => {
+        const { rows } = await client.query(
+          `SELECT p.slug
+           FROM public.role_permissions rp
+           JOIN public.permissions p ON p.id = rp.permission_id
+           WHERE rp.role_id = $1::uuid
+           ORDER BY p.slug;`,
+          [id]
+        );
+        return rows.map((r: { slug: string }) => r.slug);
+      });
 
       return reply.send({
         success: true,
-        permissions: rows.map((r: { slug: string }) => r.slug),
+        permissions,
       });
     } catch (err: any) {
       request.log.error(err, '[AUTH_ROLE_PERMS] Erro ao consultar permissões do papel');
@@ -916,33 +929,54 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
         return reply.status(400).send({ success: false, error: 'Tenant obrigatório para criar papel customizado.' });
       }
 
-      const slug = body.name.toLowerCase().trim().replace(/[^a-z0-9_]/g, '_');
+      if (!request.withContext) {
+        return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+      }
 
-      const client = await dbPool.connect();
+      const baseSlug = body.name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'custom_role';
+
+      const reservedSlugs = new Set([
+        'system_admin',
+        'tenant_admin',
+        'dp_analyst',
+        'manager',
+        'accountant',
+        'auditor',
+        'sst_specialist',
+        'employee',
+      ]);
+      const slug = reservedSlugs.has(baseSlug) ? `custom_${baseSlug}` : baseSlug;
+
       try {
-        await client.query('BEGIN;');
-
-        const { rows: roleRows } = await client.query(
-          `INSERT INTO public.roles (tenant_id, name, slug, description, is_system)
-           VALUES ($1, $2, $3, $4, FALSE)
-           RETURNING *;`,
-          [tenantId, body.name.trim(), slug, body.description || null]
-        );
-
-        const newRole = roleRows[0];
-
-        if (Array.isArray(body.permissionSlugs) && body.permissionSlugs.length > 0) {
-          await client.query(
-            `INSERT INTO public.role_permissions (role_id, permission_id)
-             SELECT $1::uuid, p.id
-             FROM public.permissions p
-             WHERE p.slug = ANY($2::text[])
-             ON CONFLICT DO NOTHING;`,
-            [newRole.id, body.permissionSlugs]
+        const newRole = await request.withContext(async (client) => {
+          const { rows: roleRows } = await client.query(
+            `INSERT INTO public.roles (tenant_id, name, slug, description, is_system)
+             VALUES ($1::uuid, $2, $3, $4, FALSE)
+             RETURNING *;`,
+            [tenantId, body.name.trim(), slug, body.description || null]
           );
-        }
 
-        await client.query('COMMIT;');
+          const created = roleRows[0];
+
+          if (Array.isArray(body.permissionSlugs) && body.permissionSlugs.length > 0) {
+            await client.query(
+              `INSERT INTO public.role_permissions (role_id, permission_id)
+               SELECT $1::uuid, p.id
+               FROM public.permissions p
+               WHERE p.slug = ANY($2::text[])
+               ON CONFLICT DO NOTHING;`,
+              [created.id, body.permissionSlugs]
+            );
+          }
+
+          return created;
+        });
 
         return reply.status(201).send({
           success: true,
@@ -950,135 +984,160 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
           role: newRole,
         });
       } catch (err: any) {
-        await client.query('ROLLBACK;');
         request.log.error(err, '[AUTH_ROLE_CREATE] Erro ao criar papel');
+        if (err?.code === '23505') {
+          return reply.status(409).send({
+            success: false,
+            error: 'Já existe um perfil personalizado com este nome nesta organização.',
+          });
+        }
         return reply.status(500).send({
           success: false,
           error: err.message || 'Falha ao criar papel.',
         });
-      } finally {
-        client.release();
       }
     }
   );
 
   /**
    * PUT /api/v1/auth/roles/:id
-   * Atualiza um papel customizado e sua matriz de permissões
+   * Atualiza um papel customizado e sua matriz de permissões (com contexto RLS do tenant)
    */
   app.put(
     '/roles/:id',
     { preHandler: [authenticate, requirePermission('manage_roles')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      const tenantId = request.user!.tenant_id;
       const body = request.body as {
         name?: string;
         description?: string;
         permissionSlugs?: string[];
       };
 
-      const client = await dbPool.connect();
+      if (!tenantId || !request.withContext) {
+        return reply.status(400).send({ success: false, error: 'Contexto de organização obrigatório.' });
+      }
+
       try {
-        await client.query('BEGIN;');
-
-        const { rows: roleRows } = await client.query(
-          'SELECT * FROM public.roles WHERE id = $1::uuid;',
-          [id]
-        );
-
-        if (roleRows.length === 0) {
-          await client.query('ROLLBACK;');
-          return reply.status(404).send({ success: false, error: 'Papel não encontrado.' });
-        }
-
-        if (roleRows[0].is_system) {
-          await client.query('ROLLBACK;');
-          return reply.status(400).send({
-            success: false,
-            code: 'CANNOT_MODIFY_SYSTEM_ROLE',
-            error: 'Papéis canônicos de sistema são imutáveis por compliance.',
-          });
-        }
-
-        if (body.name || body.description !== undefined) {
-          await client.query(
-            `UPDATE public.roles
-             SET name = COALESCE($1, name),
-                 description = COALESCE($2, description),
-                 updated_at = NOW()
-             WHERE id = $3::uuid;`,
-            [body.name?.trim(), body.description, id]
+        await request.withContext(async (client) => {
+          const { rows: roleRows } = await client.query(
+            'SELECT * FROM public.roles WHERE id = $1::uuid AND (tenant_id = $2::uuid OR is_system = TRUE);',
+            [id, tenantId]
           );
-        }
 
-        if (Array.isArray(body.permissionSlugs)) {
-          await client.query('DELETE FROM public.role_permissions WHERE role_id = $1::uuid;', [id]);
+          if (roleRows.length === 0) {
+            const err: any = new Error('Papel não encontrado.');
+            err.statusCode = 404;
+            throw err;
+          }
 
-          if (body.permissionSlugs.length > 0) {
+          if (roleRows[0].is_system) {
+            const err: any = new Error('Papéis canônicos de sistema são imutáveis por compliance.');
+            err.statusCode = 400;
+            err.code = 'CANNOT_MODIFY_SYSTEM_ROLE';
+            throw err;
+          }
+
+          if (body.name || body.description !== undefined) {
             await client.query(
-              `INSERT INTO public.role_permissions (role_id, permission_id)
-               SELECT $1::uuid, p.id
-               FROM public.permissions p
-               WHERE p.slug = ANY($2::text[])
-               ON CONFLICT DO NOTHING;`,
-              [id, body.permissionSlugs]
+              `UPDATE public.roles
+               SET name = COALESCE($1, name),
+                   description = COALESCE($2, description),
+                   updated_at = NOW()
+               WHERE id = $3::uuid AND tenant_id = $4::uuid;`,
+              [body.name?.trim() || null, body.description, id, tenantId]
             );
           }
-        }
 
-        await client.query('COMMIT;');
+          if (Array.isArray(body.permissionSlugs)) {
+            await client.query('DELETE FROM public.role_permissions WHERE role_id = $1::uuid;', [id]);
+
+            if (body.permissionSlugs.length > 0) {
+              await client.query(
+                `INSERT INTO public.role_permissions (role_id, permission_id)
+                 SELECT $1::uuid, p.id
+                 FROM public.permissions p
+                 WHERE p.slug = ANY($2::text[])
+                 ON CONFLICT DO NOTHING;`,
+                [id, body.permissionSlugs]
+              );
+            }
+          }
+        });
 
         return reply.send({
           success: true,
           message: 'Papel atualizado com sucesso.',
         });
       } catch (err: any) {
-        await client.query('ROLLBACK;');
+        if (err?.statusCode) {
+          return reply.status(err.statusCode).send({
+            success: false,
+            code: err.code,
+            error: err.message,
+          });
+        }
+        request.log.error(err, '[AUTH_ROLE_UPDATE] Erro ao atualizar papel');
         return reply.status(500).send({
           success: false,
           error: err.message || 'Falha ao atualizar papel.',
         });
-      } finally {
-        client.release();
       }
     }
   );
 
   /**
    * DELETE /api/v1/auth/roles/:id
-   * Exclui um papel customizado
+   * Exclui um papel customizado (com contexto RLS do tenant)
    */
   app.delete(
     '/roles/:id',
     { preHandler: [authenticate, requirePermission('manage_roles')] },
     async (request, reply) => {
       const { id } = request.params as { id: string };
+      const tenantId = request.user!.tenant_id;
+
+      if (!tenantId || !request.withContext) {
+        return reply.status(400).send({ success: false, error: 'Contexto de organização obrigatório.' });
+      }
 
       try {
-        const { rows } = await dbPool.query(
-          'SELECT is_system, tenant_id FROM public.roles WHERE id = $1::uuid;',
-          [id]
-        );
+        await request.withContext(async (client) => {
+          const { rows } = await client.query(
+            'SELECT is_system, tenant_id FROM public.roles WHERE id = $1::uuid AND (tenant_id = $2::uuid OR is_system = TRUE);',
+            [id, tenantId]
+          );
 
-        if (rows.length === 0) {
-          return reply.status(404).send({ success: false, error: 'Papel não encontrado.' });
-        }
+          if (rows.length === 0) {
+            const err: any = new Error('Papel não encontrado.');
+            err.statusCode = 404;
+            throw err;
+          }
 
-        if (rows[0].is_system) {
-          return reply.status(400).send({
-            success: false,
-            code: 'CANNOT_DELETE_SYSTEM_ROLE',
-            error: 'Papéis canônicos de sistema não podem ser excluídos.',
-          });
-        }
+          if (rows[0].is_system) {
+            const err: any = new Error('Papéis canônicos de sistema não podem ser excluídos.');
+            err.statusCode = 400;
+            err.code = 'CANNOT_DELETE_SYSTEM_ROLE';
+            throw err;
+          }
 
-        await dbPool.query('DELETE FROM public.roles WHERE id = $1::uuid;', [id]);
+          await client.query('DELETE FROM public.roles WHERE id = $1::uuid AND tenant_id = $2::uuid;', [id, tenantId]);
+        });
 
         return reply.send({
           success: true,
           message: 'Papel excluído com sucesso.',
         });
       } catch (err: any) {
+        if (err?.statusCode) {
+          return reply.status(err.statusCode).send({
+            success: false,
+            code: err.code,
+            error: err.message,
+          });
+        }
+        request.log.error(err, '[AUTH_ROLE_DELETE] Erro ao excluir papel');
         return reply.status(500).send({
           success: false,
           error: err.message || 'Falha ao excluir papel.',

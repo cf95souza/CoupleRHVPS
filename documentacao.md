@@ -1757,3 +1757,22 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
 - **Frontend (`rbacService.ts`, `userManagementService.ts`, `ResetPasswordModal.tsx`, `RolesAndProfilesTab.tsx`)**:
   - Helper `RBACService.canResetUserPassword(actorRole, targetRole)` controlando visibilidade do botão `Resetar Senha` (`KeyRound`) na tabela `Usuários Vinculados à Organização`.
   - Novo modal [ResetPasswordModal.tsx](file:///d:/Repositorios/CoupleRHVPS/apps/web/src/pages/Settings/components/ResetPasswordModal.tsx) com gerador criptográfico CSPRNG de senha forte, mostrar/ocultar senha, opções de exigir troca no próximo acesso e encerrar sessões ativas, e tela pós-reset com cópia rápida das credenciais.
+
+
+---
+
+### 47.11 Auditoria e Correção Integral do Motor RBAC (Perfis Padrão & Personalizados — 02/12/2026)
+
+- **Causa Raiz do Menu Vazio em `tenant_admin` e demais perfis não-`system_admin`**:
+  - `GET /api/v1/auth/me` (`apps/api/src/modules/auth/authRoutes.ts`) consultava `getUserPermissions` em conexão crua `dbPool.connect()` **sem `request.withContext(...)`**. Com o RLS (`ENABLE` + `FORCE`) ativo em `tenant_users`, `roles` e `role_permissions`, a query devolvia `permissions: []` para todo usuário exceto `system_admin`, ocultando todos os menus do `DashboardLayout.tsx`.
+  - O mesmo ocorria nas rotas `GET /roles/:id/permissions`, `POST /roles`, `PUT /roles/:id` e `DELETE /roles/:id`, agora todas migradas para `request.withContext(...)` com isolamento estrito por `tenant_id`.
+- **Migration `0067_rbac_complete_fix.sql`**:
+  - Sincronização integral das 43 permissões em `role_permissions` para `system_admin` e `tenant_admin`.
+  - Correção de `public.has_permission(uuid, text)` e `getUserPermissions()` (`rbacMiddleware.ts`): quando `tu.role_id IS NOT NULL`, usa exclusivamente `r.id = tu.role_id` (evitando vazamento de permissões de perfis de sistema para perfis customizados).
+  - Evolução de `public.update_tenant_user_access` para gravar `role`, `role_id`, `worker_id`, `scope_mode` e `is_active`, resolvendo o slug a partir de `public.roles` (suportando perfis personalizados sem perder blindagem anti-escalada P0).
+- **Segurança P0 no Login (`authService.ts`) e Desativação (`userAccessRoutes.ts`)**:
+  - Eliminado o fallback indevido `tenantUser?.role || 'system_admin'` em `loginAdmin`: usuários sem vínculo ativo em `tenant_users` são bloqueados imediatamente.
+  - Desativação via `PATCH /api/v1/users/tenant-access/:id` passa a revogar imediatamente todas as sessões ativas em `public.user_sessions`.
+- **Frontend (`DashboardLayout.tsx`, `routes/index.tsx`, `RolesAndProfilesTab.tsx`, `EditUserModal.tsx`, `CreateUserModal.tsx`, `userManagementService.ts`)**:
+  - Menus laterais e `RequirePermission` alinhados a todas as permissões granulares de cada hub (ex.: `manage_vacations` destrava `/folha`, `manage_users` destrava `/configuracoes`, `view_sst` destrava `/integracoes`).
+  - `RolesAndProfilesTab.tsx` carrega `/api/v1/auth/roles`, `/api/v1/auth/permissions/catalog` (mapeando `category` → `module` em PT-BR) e `/api/v1/auth/roles/:id/permissions`, corrigindo leitura do payload JSON e suporte integral a perfis personalizados.
