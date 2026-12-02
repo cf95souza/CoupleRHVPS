@@ -527,6 +527,136 @@ export const apiClient = {
 
   rpc: async (functionName: string, params: Record<string, any> = {}): Promise<{ data: any; error: any }> => {
     try {
+      // Ponte nativa para RPCs do Portal do Colaborador -> endpoints /api/v1/auth/portal e /api/v1/portal/*
+      if (functionName === 'authenticate_employee') {
+        const res = await apiClient.auth.portalLogin({
+          cpf: params.p_cpf || params.cpf || '',
+          birthDateOrPassword: params.p_birth_date || params.birth_date || params.password || '',
+        });
+        if (!res?.worker) {
+          return { data: [], error: null };
+        }
+        return {
+          data: [
+            {
+              worker_id: res.worker.id,
+              person_id: res.worker.id,
+              company_id: res.worker.company_id || '',
+              full_name: res.worker.full_name,
+            },
+          ],
+          error: null,
+        };
+      }
+
+      if (functionName === 'get_employee_profile') {
+        const res = await apiClient.get<any>('/api/v1/portal/me');
+        const payload = res?.data ?? res;
+        if (!payload?.worker) return { data: null, error: null };
+        const w = payload.worker;
+        const c = payload.contract || null;
+        return {
+          data: {
+            full_name: w.full_name,
+            social_name: w.social_name || null,
+            cpf: w.cpf,
+            birth_date: w.birth_date ? String(w.birth_date).slice(0, 10) : null,
+            gender: w.gender || null,
+            email: w.email || w.user_email || null,
+            phone: w.phone || null,
+            mobile: w.mobile || w.phone || null,
+            address: {
+              zip_code: w.address_zip || null,
+              street: w.address_street || null,
+              number: w.address_number || null,
+              complement: w.address_complement || null,
+              neighborhood: w.address_district || null,
+              city: w.address_city || null,
+              state: w.address_state || null,
+              country: w.country || 'Brasil',
+            },
+            emergency_contact: {
+              name: w.emergency_contact_name || null,
+              phone: w.emergency_contact_phone || null,
+              relation: w.emergency_contact_relation || null,
+            },
+            bank: {
+              bank_name: w.bank_name || w.bank_code || null,
+              agency: w.bank_agency || null,
+              account_number: w.bank_account || null,
+              account_type: w.bank_account_type || null,
+              pix_key: w.pix_key || null,
+              pix_type: w.pix_key_type || null,
+            },
+            contract: c
+              ? {
+                  id: c.id,
+                  company_id: c.company_id,
+                  company_name: c.company_name || null,
+                  company_cnpj: c.company_cnpj || null,
+                  department_name: c.department_name || null,
+                  position_title: c.position_title || null,
+                  registration_number: c.registration_number || null,
+                  admission_date: c.admission_date ? String(c.admission_date).slice(0, 10) : null,
+                  base_salary: Number(c.base_salary ?? 0),
+                  status: c.status,
+                  overtime_regime: c.overtime_regime,
+                }
+              : null,
+          },
+          error: null,
+        };
+      }
+
+      if (functionName === 'get_employee_benefits') {
+        const res = await apiClient.get<any>('/api/v1/portal/benefits');
+        return { data: res?.data ?? res ?? [], error: null };
+      }
+
+      if (functionName === 'get_employee_payslips') {
+        const res = await apiClient.get<any>('/api/v1/portal/payslips');
+        const rows = (res?.data ?? res ?? []).map((p: any) => ({
+          ...p,
+          period_year: p.period_year ?? p.year,
+          period_month: p.period_month ?? p.month,
+        }));
+        return { data: rows, error: null };
+      }
+
+      if (functionName === 'get_employee_payslip_details' && params.p_payslip_id) {
+        const res = await apiClient.get<any>(`/api/v1/portal/payslips/${params.p_payslip_id}`);
+        return { data: res?.data ?? res, error: null };
+      }
+
+      if (functionName === 'get_employee_vacation_balance') {
+        const res = await apiClient.get<any>('/api/v1/portal/vacations');
+        const payload = res?.data ?? res;
+        const periods = payload?.periods || [];
+        const schedules = payload?.schedules || [];
+        return {
+          data: periods.map((p: any) => ({
+            ...p,
+            schedules,
+          })),
+          error: null,
+        };
+      }
+
+      if (functionName === 'get_worker_signatures') {
+        const res = await apiClient.get<any>('/api/v1/portal/documents');
+        return { data: res?.data ?? res ?? [], error: null };
+      }
+
+      if (functionName === 'get_employee_today_punches') {
+        const res = await apiClient.get<any>('/api/v1/portal/time-records');
+        return { data: res?.data ?? res ?? [], error: null };
+      }
+
+      if (functionName === 'get_employee_time_bank') {
+        const res = await apiClient.get<any>('/api/v1/portal/time-bank');
+        return { data: res?.data ?? res, error: null };
+      }
+
       const data = await apiClient.post<any>(`/api/v1/rpc/${functionName}`, params);
       return { data, error: null };
     } catch (err: any) {
@@ -584,17 +714,35 @@ export const apiClient = {
 
     async portalLogin(credentials: {
       cpf: string;
+      birthDateOrPassword?: string;
       birth_date?: string;
       password?: string;
       tenant_id?: string;
     }) {
-      const res = await apiClient.post<any>('/api/v1/auth/portal/login', credentials, {
+      const payload = {
+        cpf: credentials.cpf,
+        birthDateOrPassword:
+          credentials.birthDateOrPassword || credentials.birth_date || credentials.password || '',
+      };
+      const res = await apiClient.post<any>('/api/v1/auth/portal/login', payload, {
         skipAuth: true,
+        skipRefresh: true,
       });
       const token = res?.access_token || res?.accessToken;
       const refreshToken = res?.refresh_token || res?.refreshToken;
       if (token) {
-        const user = res.user || res.worker;
+        const user: User = res.user
+          ? res.user
+          : {
+              id: res.worker?.id || '',
+              role: 'employee',
+              worker_id: res.worker?.id,
+              ...(res.worker?.full_name ? { full_name: res.worker.full_name } : {}),
+              ...(res.worker?.cpf ? { cpf: res.worker.cpf } : {}),
+              ...(res.tenantId || res.worker?.tenant_id
+                ? { tenant_id: res.tenantId || res.worker?.tenant_id }
+                : {}),
+            };
         setAccessToken(token, user, refreshToken);
         notifyAuthStateChange('SIGNED_IN', {
           access_token: token,

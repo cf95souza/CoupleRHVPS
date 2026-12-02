@@ -57,6 +57,7 @@ export function AppRoutes() {
           <Route path="/" element={<Navigate to="/login" replace />} />
           <Route path="/login" element={<Login />} />
           <Route path="/update-password" element={<UpdatePassword />} />
+          <Route path="/portal" element={<Navigate to="/portal/dashboard" replace />} />
           <Route path="/portal/login" element={<EmployeePortalLogin />} />
           <Route path="/portal/dashboard" element={<EmployeePortal />} />
           <Route path="/verificar" element={<PublicDocumentVerification />} />

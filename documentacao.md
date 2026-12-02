@@ -1647,3 +1647,33 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
 - **Projeção e Escrita Completa em `apps/api/src/modules/data/dataBridgeRoutes.ts`**:
   - Projeção completa de `people` (data de nascimento, gênero, RG, endereço completo, contatos e emergência), `employment_contracts` (todos os vínculos, admissão, salário, `work_schedule_id` e array `employee_scales`), e aliases bancários (`agency`, `agency_digit`, `account_number`, `account_digit`, `account_type`, `pix_type`, `esocial_matricula`).
   - Aliases de escrita (`POST`/`PATCH`) para `people` → `workers`, `employee_scales` → `contract_work_shifts` e sincronização de `work_schedule_id` em `contracts`.
+
+
+---
+
+### 47.3 Migração Integral de Dados Legados (Supabase → PostgreSQL 17 VPS) — 01/12/2026
+
+- **Backup Pré-Migração**: Snapshot completo gerado na VPS em `/home/ubuntu/couplerh/backups/pre_migration_supabase_20261201.sql.gz`.
+- **Cargas Transacionais Validadas Etapa por Etapa**:
+  1. **Empresas & Matrizes**: 3 empresas reais migradas com UUIDs preservados (`ATACADO/DISTRIBUIDORA`, `THE FIRE - RESTAURANTE`, `REDE VEM QUE TEM`) + 3 estabelecimentos Matriz em `establishments`; empresa padrão de teste (`00.000.000/0001-00`) removida.
+  2. **Departamentos**: 9/9 migrados.
+  3. **Setores**: 12/12 migrados.
+  4. **Centros de Custo**: 0 registros no legado.
+  5. **Locais (`workplaces`)**: 3/3 migrados com endereço, coordenadas GPS e geofence.
+  6. **Cargos (`positions`)**: 18/18 migrados.
+  7. **Tipos de Contrato (`contract_types`)**: 9/9 migrados (4 registros semente removidos).
+  8. **Jornadas de Trabalho (`work_shifts`)**: 7/7 migradas (1 registro semente removido).
+  9. **Colaboradores & Contratos**: 28/28 consolidados em `workers` + `contracts` + `contract_work_shifts`, com correção integral da projeção/escrita do perfil no Data Bridge (`0065_workers_profile_and_scales_compat.sql` + commit `70915e1`).
+  10. **Rubricas e Regras**: Preservadas integralmente as 87 rubricas oficiais (`is_system = true`) do motor v2.0 + adicionadas 2 rubricas customizadas do negócio em códigos livres (`310` Adicional de Função e `950` Vale Funcionário - Mercado; total 89 rubricas).
+  11. **Parâmetros Legais (`LEGAL_2026`)**: Atualizada a vigência 2026 com Salário Mínimo `R$ 1.621,00`, Teto INSS `R$ 8.475,55` (4 faixas), IRRF 2026 (5 faixas + isenção `R$ 5.000,00`, desconto simplificado `R$ 607,20`, redutor `a=978,62` / `b=0,133145`) e Salário-Família `R$ 67,54` / limite `R$ 1.980,38`.
+
+
+---
+
+### 47.4 Correção de Autenticação e Ponte REST do Portal do Colaborador (01/12/2026)
+
+- **Login do Portal (`apps/web/src/pages/Portals/Login.tsx` + `apiClient.ts`)**: Substituída a chamada legada `supabase.rpc('authenticate_employee')` (que retornava `401 Unauthorized` por atingir `/api/v1/rpc/*` sem JWT prévio) pelo endpoint público nativo `POST /api/v1/auth/portal/login`, emitindo JWT + Cookie HttpOnly e provisionando a conta de colaborador automaticamente.
+- **Restauração de Sessão & Ponte `/api/v1/portal/*` (`EmployeePortal.tsx` + `apiClient.ts`)**:
+  - Restauração automática do token em memória após recarregamento (`F5`) via `apiClient.auth.getSession()`.
+  - Mapeamento das consultas legadas do portal (`get_employee_profile`, `get_employee_benefits`, `get_employee_payslips`, `get_employee_payslip_details`, `get_employee_vacation_balance`, `get_worker_signatures`, `get_employee_today_punches`, `get_employee_time_bank`) para os endpoints REST nativos `/api/v1/portal/*`.
+  - Rota de conveniência `/portal` redirecionando para `/portal/dashboard`.

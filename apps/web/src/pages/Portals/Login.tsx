@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Lock, User, ArrowRight, AlertCircle, Calendar } from 'lucide-react';
-import { supabase } from '../../lib/apiClient';
+import { apiClient } from '../../lib/apiClient';
 import { PwaInstallPrompt } from '../../components/PwaInstallPrompt';
 
 export default function EmployeePortalLogin() {
@@ -57,26 +57,22 @@ export default function EmployeePortalLogin() {
         throw new Error('Data de nascimento incompleta.');
       }
 
-      // We call our RPC to authenticate
-      const { data, error: rpcError } = await supabase.rpc('authenticate_employee', {
-        p_cpf: rawCpf,
-        p_birth_date: rawDate
+      // Autenticação nativa v2.0 (POST /api/v1/auth/portal/login) — emite JWT + Cookie HttpOnly
+      const res = await apiClient.auth.portalLogin({
+        cpf: rawCpf,
+        birthDateOrPassword: rawDate,
       });
 
-      if (rpcError) throw rpcError;
-
-      if (!data || data.length === 0) {
+      if (!res?.worker || !res?.accessToken) {
         throw new Error('Credenciais inválidas. Verifique seu CPF e Data de Nascimento.');
       }
 
-      // Validated! Save to local storage
-      const authData = data[0];
       localStorage.setItem('@coupleRH:employeeAuth', JSON.stringify({
         isAuthenticated: true,
-        workerId: authData.worker_id,
-        personId: authData.person_id,
-        companyId: authData.company_id,
-        fullName: authData.full_name
+        workerId: res.worker.id,
+        personId: res.worker.id,
+        companyId: res.worker.company_id || '',
+        fullName: res.worker.full_name,
       }));
 
       // Redirect to dashboard

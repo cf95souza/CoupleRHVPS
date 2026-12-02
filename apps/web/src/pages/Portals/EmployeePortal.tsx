@@ -37,7 +37,7 @@ import {
   IdCard,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "../../lib/apiClient";
+import { apiClient, supabase } from "../../lib/apiClient";
 import { pontoEnterpriseService } from "../../services/timeTracking/pontoEnterpriseService";
 import { toast } from 'sonner';
 import jsPDF from "jspdf";
@@ -493,17 +493,34 @@ export default function EmployeePortal() {
       return;
     }
 
-    try {
-      const parsedAuth = JSON.parse(authDataStr) as EmployeeAuth;
-      if (!parsedAuth.isAuthenticated) {
-        navigate("/portal/login");
-        return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const parsedAuth = JSON.parse(authDataStr) as EmployeeAuth;
+        if (!parsedAuth.isAuthenticated) {
+          navigate("/portal/login");
+          return;
+        }
+        // Restaura JWT em memória após F5 / recarregamento da página
+        if (!apiClient.auth.getAccessToken()) {
+          const { data: sessionData } = await apiClient.auth.getSession();
+          if (!sessionData?.session) {
+            localStorage.removeItem("@coupleRH:employeeAuth");
+            if (!cancelled) navigate("/portal/login");
+            return;
+          }
+        }
+        if (cancelled) return;
+        setAuth(parsedAuth);
+        fetchPortalData(parsedAuth.workerId, parsedAuth.companyId);
+      } catch {
+        if (!cancelled) navigate("/portal/login");
       }
-      setAuth(parsedAuth);
-      fetchPortalData(parsedAuth.workerId, parsedAuth.companyId);
-    } catch (err) {
-      navigate("/portal/login");
-    }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const fetchPortalData = async (workerId: string, companyId?: string) => {
