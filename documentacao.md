@@ -1729,3 +1729,31 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
 - **Interface de Holerite (`Calculations.tsx`)**:
   - Formatação explícita de `X/12 avos` na coluna Referência para rubricas de 13º (`601`, `602`, `604`, `605`, `606`, `607`) e `X dias` para `101`.
 - **Validação**: `128/128` testes do `@couplerh/payroll-core` e `14/14` testes do `@couplerh/web` aprovados, builds `core`, `api` e `web` sem erros.
+
+
+---
+
+### 47.9 Domínio HTTPS Oficial `couplerh.duckdns.org` com TLS Automático na VPS Oracle (02/12/2026)
+
+- **DNS**: Subdomínio `couplerh.duckdns.org` apontado para o IP estático da VPS Oracle (`137.131.151.125`).
+- **Proxy Reverso & TLS (`cozinha-caddy` na porta 80/443)**:
+  - Rede `couplerh-network` conectada ao container `cozinha-caddy` em runtime e persistida como rede externa em `/home/ubuntu/cozinha/docker-compose.yml` (com backups `.bak`).
+  - Adicionado bloco `couplerh.duckdns.org` em `/home/ubuntu/cozinha/Caddyfile` encaminhando `/api/*` e `/health` diretamente para `couplerh-api:4000` (preservando `X-Forwarded-Proto: https` para cookies `Secure`) e o restante para `couplerh-caddy:80`, mantendo `cozinhaplus.duckdns.org` intacto (`HTTP/2 200`).
+- **Configuração de Produção (`/home/ubuntu/couplerh/docker/.env`)**:
+  - `APP_PUBLIC_URL=https://couplerh.duckdns.org`
+  - `ALLOWED_ORIGINS=https://couplerh.duckdns.org,http://137.131.151.125:8082,http://localhost:8082`
+  - `couplerh-api` recriado e validado via `https://couplerh.duckdns.org/` (`HTTP/2 200`) e `https://couplerh.duckdns.org/health` (`status: healthy`, latência DB `1ms`).
+  - Destravamento automático de Geolocalização (GPS) e instalação PWA em navegadores mobile Android/iOS graças ao contexto seguro HTTPS.
+
+
+---
+
+### 47.10 Reset Administrativo de Senha para Super Administrador e Administrador da Empresa (02/12/2026)
+
+- **Backend (`apps/api/src/modules/users/userAccessRoutes.ts`)**:
+  - Novo endpoint `POST /api/v1/users/tenant-access/:id/reset-password` restrito server-side exclusivamente a `system_admin` (Super Administrador do Sistema) e `tenant_admin` (Administrador da Empresa).
+  - Isolamento estrito por `tenant_id` e blindagem anti-escalada de privilégio (`tenant_admin` não pode resetar senha de `system_admin` — retorna `403 FORBIDDEN_PRIVILEGE_ESCALATION`).
+  - Hash Argon2id, validação mínima de 8 caracteres, opção `must_change_password`, desbloqueio automático de conta (`failed_login_attempts = 0`, `locked_until = NULL`), revogação imediata das sessões ativas em `public.user_sessions` e log estruturado de auditoria (`ADMIN_PASSWORD_RESET`).
+- **Frontend (`rbacService.ts`, `userManagementService.ts`, `ResetPasswordModal.tsx`, `RolesAndProfilesTab.tsx`)**:
+  - Helper `RBACService.canResetUserPassword(actorRole, targetRole)` controlando visibilidade do botão `Resetar Senha` (`KeyRound`) na tabela `Usuários Vinculados à Organização`.
+  - Novo modal [ResetPasswordModal.tsx](file:///d:/Repositorios/CoupleRHVPS/apps/web/src/pages/Settings/components/ResetPasswordModal.tsx) com gerador criptográfico CSPRNG de senha forte, mostrar/ocultar senha, opções de exigir troca no próximo acesso e encerrar sessões ativas, e tela pós-reset com cópia rápida das credenciais.

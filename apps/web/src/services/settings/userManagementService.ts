@@ -1,4 +1,4 @@
-import { supabase } from "../../lib/apiClient";
+import { apiClient, supabase } from "../../lib/apiClient";
 import type { UserRole } from "../security/rbacService";
 
 export interface TenantUserDetails {
@@ -236,5 +236,44 @@ export const UserManagementService = {
       console.error("Erro ao atualizar acesso do usuário:", err);
       throw err;
     }
+  },
+
+  /**
+   * Reseta administrativamente a senha de um usuário da organização.
+   * Restrito no servidor a system_admin e tenant_admin.
+   */
+  async resetUserPassword(
+    tenantUserId: string,
+    payload: {
+      new_password: string;
+      must_change_password?: boolean;
+      revoke_sessions?: boolean;
+    }
+  ): Promise<{
+    tenant_user_id: string;
+    user_id: string;
+    full_name: string;
+    email: string;
+    must_change_password: boolean;
+    sessions_revoked: number;
+  }> {
+    const res = await apiClient.post<{
+      success: boolean;
+      message?: string;
+      data: {
+        tenant_user_id: string;
+        user_id: string;
+        full_name: string;
+        email: string;
+        must_change_password: boolean;
+        sessions_revoked: number;
+      };
+    }>(`/api/v1/users/tenant-access/${tenantUserId}/reset-password`, {
+      new_password: payload.new_password,
+      must_change_password: payload.must_change_password ?? true,
+      revoke_sessions: payload.revoke_sessions ?? true,
+    });
+
+    return res.data;
   }
 };

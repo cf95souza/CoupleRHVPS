@@ -29,6 +29,17 @@ const updateAccessSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
+const resetPasswordSchema = z.object({
+  new_password: z
+    .string()
+    .min(8, 'A nova senha deve ter no mínimo 8 caracteres.')
+    .max(128, 'A nova senha deve ter no máximo 128 caracteres.'),
+  must_change_password: z.boolean().optional().default(true),
+  revoke_sessions: z.boolean().optional().default(true),
+});
+
+const uuidParamSchema = z.string().uuid('Identificador de usuário inválido.');
+
 const updateScopesSchema = z.object({
   scopeMode: z.enum(['ALL', 'RESTRICTED', 'OWN_TEAM', 'SELF_ONLY']),
   workerId: z.string().uuid().nullable().optional(),
@@ -348,6 +359,180 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
           success: false,
           code,
           error: message,
+        });
+      }
+    }
+  );
+
+  /**
+   * POST /api/v1/users/tenant-access/:id/reset-password
+   * Reset administrativo de senha restrito a Super Administrador do Sistema (system_admin)
+   * e Administrador da Empresa (tenant_admin), com blindagem anti-escalada, desbloqueio de conta
+   * e revogação imediata das sessões ativas.
+   */
+  app.post(
+    '/tenant-access/:id/reset-password',
+    { preHandler: [authenticate, requireAdminRole] },
+    async (request, reply) => {
+      const tenantId = request.user?.tenant_id;
+      const actorId = request.user?.sub;
+      const actorRole = String(request.user?.role || '').toLowerCase();
+      const actorSessionId = request.user?.session_id || null;
+
+      if (!tenantId) {
+        return reply.status(400).send({
+          success: false,
+          error: 'Contexto de organização (tenant) obrigatório.',
+        });
+      }
+
+      if (actorRole !== 'system_admin' && actorRole !== 'tenant_admin') {
+        return reply.status(403).send({
+          success: false,
+          code: 'FORBIDDEN_ADMIN_ONLY',
+          error:
+            'Acesso negado: apenas Super Administrador do Sistema e Administrador da Empresa podem resetar senhas de usuários.',
+        });
+      }
+
+      if (!request.withContext) {
+        return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+      }
+
+      const { id } = request.params as { id: string };
+      const idValidation = uuidParamSchema.safeParse(id);
+      if (!idValidation.success) {
+        return reply.status(400).send({
+          success: false,
+          error: 'Identificador de vínculo do usuário inválido.',
+        });
+      }
+
+      const parseResult = resetPasswordSchema.safeParse(request.body);
+      if (!parseResult.success) {
+        const firstIssue = parseResult.error.issues[0]?.message || 'Dados inválidos para redefinição de senha.';
+        return reply.status(400).send({
+          success: false,
+          error: firstIssue,
+          details: parseResult.error.format(),
+        });
+      }
+
+      const { new_password, must_change_password, revoke_sessions } = parseResult.data;
+
+      // Gera hash Argon2id fora da transação de banco para não prender conexão do pool
+      const passwordHash = await hashPassword(new_password);
+
+      try {
+        const result = await request.withContext(async (client) => {
+          const targetRes = await client.query(
+            `SELECT
+               tu.id AS tenant_user_id,
+               tu.user_id,
+               tu.role,
+               u.full_name,
+               u.email::text AS email
+             FROM public.tenant_users tu
+             JOIN public.users u ON u.id = tu.user_id
+             WHERE tu.id = $1::uuid
+               AND tu.tenant_id = $2::uuid
+             LIMIT 1;`,
+            [id, tenantId]
+          );
+
+          if (targetRes.rows.length === 0) {
+            const err: any = new Error('Usuário não encontrado nesta organização.');
+            err.statusCode = 404;
+            err.code = 'NOT_FOUND';
+            throw err;
+          }
+
+          const target = targetRes.rows[0];
+          const targetRole = String(target.role || '').toLowerCase();
+
+          // Blindagem Anti-Escalada de Privilégios: tenant_admin não pode resetar senha de system_admin
+          if (targetRole === 'system_admin' && actorRole !== 'system_admin') {
+            const err: any = new Error(
+              'Escalada de privilégio bloqueada: apenas um Super Administrador do Sistema pode resetar a senha de outro Super Administrador.'
+            );
+            err.statusCode = 403;
+            err.code = 'FORBIDDEN_PRIVILEGE_ESCALATION';
+            throw err;
+          }
+
+          await client.query(
+            `UPDATE public.users
+             SET password_hash = $1,
+                 must_change_password = $2,
+                 failed_login_attempts = 0,
+                 locked_until = NULL,
+                 updated_at = NOW()
+             WHERE id = $3::uuid;`,
+            [passwordHash, must_change_password, target.user_id]
+          );
+
+          let sessionsRevoked = 0;
+          if (revoke_sessions) {
+            const isSelfReset = target.user_id === actorId;
+            const revokeRes = isSelfReset && actorSessionId
+              ? await client.query(
+                  `UPDATE public.user_sessions
+                   SET revoked_at = NOW()
+                   WHERE user_id = $1::uuid
+                     AND revoked_at IS NULL
+                     AND id <> $2::uuid;`,
+                  [target.user_id, actorSessionId]
+                )
+              : await client.query(
+                  `UPDATE public.user_sessions
+                   SET revoked_at = NOW()
+                   WHERE user_id = $1::uuid
+                     AND revoked_at IS NULL;`,
+                  [target.user_id]
+                );
+            sessionsRevoked = revokeRes.rowCount ?? 0;
+          }
+
+          return {
+            tenant_user_id: target.tenant_user_id,
+            user_id: target.user_id,
+            full_name: target.full_name,
+            email: target.email,
+            must_change_password,
+            sessions_revoked: sessionsRevoked,
+          };
+        });
+
+        request.log.info(
+          {
+            event: 'ADMIN_PASSWORD_RESET',
+            tenant_id: tenantId,
+            actor_user_id: actorId,
+            actor_role: actorRole,
+            target_user_id: result.user_id,
+            must_change_password: result.must_change_password,
+            sessions_revoked: result.sessions_revoked,
+          },
+          '[USER_ACCESS] Senha de usuário redefinida administrativamente'
+        );
+
+        return reply.send({
+          success: true,
+          message: 'Senha redefinida com sucesso.',
+          data: result,
+        });
+      } catch (err: any) {
+        if (err?.statusCode) {
+          return reply.status(err.statusCode).send({
+            success: false,
+            code: err.code || 'RESET_PASSWORD_ERROR',
+            error: err.message,
+          });
+        }
+        request.log.error(err, '[USER_ACCESS] Erro ao resetar senha administrativamente');
+        return reply.status(500).send({
+          success: false,
+          error: 'Não foi possível redefinir a senha do usuário. Tente novamente.',
         });
       }
     }

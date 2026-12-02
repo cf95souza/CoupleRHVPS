@@ -1,13 +1,16 @@
 import { useState, useEffect } from "react";
 import { 
-  Users, Plus, Shield, Edit, Trash2, Mail, UserPlus, Key, Check, Briefcase, 
+  Users, Plus, Shield, Edit, Trash2, Mail, UserPlus, Key, KeyRound, Check, Briefcase, 
   CheckCircle2, XCircle, Copy, Laptop, Globe, Filter, Users as UsersIcon, 
   UserCheck, LogOut, Clock, Smartphone, AlertTriangle, ShieldCheck
 } from "lucide-react";
 import { apiClient, supabase } from "../../../lib/apiClient";
+import { useAuth } from "../../../contexts/AuthContext";
+import { RBACService } from "../../../services/security/rbacService";
 import CreateUserModal, { type CompanyOption } from "./CreateUserModal";
 import RoleModal from "./RoleModal";
 import EditUserModal from "./EditUserModal";
+import ResetPasswordModal from "./ResetPasswordModal";
 import { toast } from 'sonner';
 import { confirmDialog } from '../../../components/ConfirmDialogProvider';
 import { 
@@ -45,6 +48,7 @@ interface SessionItem {
 }
 
 export default function RolesAndProfilesTab() {
+  const { user: currentUser } = useAuth();
   const [activeSubTab, setActiveSubTab] = useState<'usuarios' | 'perfis' | 'sessoes'>('usuarios');
   
   const [users, setUsers] = useState<TenantUserDetails[]>([]);
@@ -63,6 +67,8 @@ export default function RolesAndProfilesTab() {
   const [isCreateUserModalOpen, setIsCreateUserModalOpen] = useState(false);
   const [isEditUserModalOpen, setIsEditUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<TenantUserDetails | null>(null);
+  const [isResetPasswordModalOpen, setIsResetPasswordModalOpen] = useState(false);
+  const [resettingPasswordUser, setResettingPasswordUser] = useState<TenantUserDetails | null>(null);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<Role | null>(null);
   const [isCloningRole, setIsCloningRole] = useState(false);
@@ -224,6 +230,11 @@ export default function RolesAndProfilesTab() {
   const handleOpenEditUser = (user: TenantUserDetails) => {
     setEditingUser(user);
     setIsEditUserModalOpen(true);
+  };
+
+  const handleOpenResetPassword = (user: TenantUserDetails) => {
+    setResettingPasswordUser(user);
+    setIsResetPasswordModalOpen(true);
   };
 
   const handleOpenCloneRole = (role: Role) => {
@@ -441,13 +452,26 @@ export default function RolesAndProfilesTab() {
                         )}
                       </td>
                       <td className="px-4 py-3.5 text-right">
-                        <button 
-                          onClick={() => handleOpenEditUser(u)}
-                          className="text-slate-400 hover:text-blue-600 p-1.5 rounded-lg hover:bg-blue-50 transition-colors"
-                          title="Editar Permissões e Escopo do Usuário"
-                        >
-                          <Edit size={16} />
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1">
+                          {RBACService.canResetUserPassword(currentUser?.role, u.role) && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenResetPassword(u)}
+                              className="text-slate-400 hover:text-amber-600 p-1.5 rounded-lg hover:bg-amber-50 transition-colors cursor-pointer"
+                              title="Resetar Senha do Usuário"
+                            >
+                              <KeyRound size={16} />
+                            </button>
+                          )}
+                          <button 
+                            type="button"
+                            onClick={() => handleOpenEditUser(u)}
+                            className="text-slate-400 hover:text-blue-600 p-1.5 rounded-lg hover:bg-blue-50 transition-colors cursor-pointer"
+                            title="Editar Permissões e Escopo do Usuário"
+                          >
+                            <Edit size={16} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -733,6 +757,12 @@ export default function RolesAndProfilesTab() {
         roles={roles}
         workers={workers}
         onSuccess={fetchData}
+      />
+
+      <ResetPasswordModal
+        isOpen={isResetPasswordModalOpen}
+        onClose={() => { setIsResetPasswordModalOpen(false); setResettingPasswordUser(null); }}
+        user={resettingPasswordUser}
       />
       
       <RoleModal 

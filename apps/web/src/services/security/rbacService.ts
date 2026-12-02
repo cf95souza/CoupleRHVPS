@@ -172,4 +172,24 @@ export class RBACService {
     if (!role) return false;
     return role !== 'employee';
   }
+
+  /**
+   * Verifica se o perfil tem permissão para resetar senhas de usuários da organização.
+   * Restrito exclusivamente a Super Administrador do Sistema (system_admin) e Administrador da Empresa (tenant_admin).
+   * Administrador da Empresa não pode resetar senha de Super Administrador do Sistema.
+   */
+  static canResetUserPassword(
+    actorRole: UserRole | string | null | undefined,
+    targetRole?: UserRole | string | null
+  ): boolean {
+    if (!actorRole) return false;
+    const normalizedActor = String(actorRole).toLowerCase();
+    if (normalizedActor !== 'system_admin' && normalizedActor !== 'tenant_admin') {
+      return false;
+    }
+    if (targetRole && String(targetRole).toLowerCase() === 'system_admin' && normalizedActor !== 'system_admin') {
+      return false;
+    }
+    return true;
+  }
 }
