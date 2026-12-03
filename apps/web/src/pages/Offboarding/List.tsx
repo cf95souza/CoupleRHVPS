@@ -1,10 +1,12 @@
 import { useState, useEffect } from "react";
-import { Search, UserMinus, ChevronRight, Loader2, Edit2, FileText } from "lucide-react";
+import { Search, UserMinus, ChevronRight, Loader2, Edit2, FileText, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../../lib/apiClient";
 import { formatDate } from "../../lib/dateUtils";
 import TRCTViewer from "./components/TRCTViewer";
 import { Pagination } from "../../components/Pagination";
+import { toast } from "sonner";
+import { confirmDialog } from "../../components/ConfirmDialogProvider";
 
 interface Termination {
   id: string;
@@ -99,6 +101,36 @@ export default function TerminationsList() {
     }
   };
 
+  const handleDelete = async (term: Termination) => {
+    const name = term.employment_contracts?.workers?.people?.full_name || "este desligamento";
+    if (!await confirmDialog(`Deseja realmente excluir a simulação/processo de desligamento de ${name}?`)) return;
+    try {
+      const { error } = await supabase.from("terminations").delete().eq("id", term.id);
+      if (error) throw error;
+      toast.success("Processo de desligamento excluído.");
+      setTerminations((prev) => prev.filter((item) => item.id !== term.id));
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao excluir processo de desligamento.");
+    }
+  };
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case "CALCULATED":
+        return { label: "Calculado", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+      case "DRAFT":
+      case "SIMULATED":
+        return { label: "Simulação", cls: "bg-amber-50 text-amber-700 border-amber-200" };
+      case "APPROVED":
+        return { label: "Aprovado", cls: "bg-blue-50 text-blue-700 border-blue-200" };
+      case "PAID":
+      case "CLOSED":
+        return { label: "Concluído", cls: "bg-slate-100 text-slate-700 border-slate-200" };
+      default:
+        return { label: status, cls: "bg-slate-50 text-slate-600 border-slate-200" };
+    }
+  };
+
   const filteredTerminations = terminations.filter((t) => {
     const name = t.employment_contracts?.workers?.people?.full_name || "";
     return name.toLowerCase().includes(searchTerm.toLowerCase());
@@ -189,19 +221,45 @@ export default function TerminationsList() {
                         </span>
                       </td>
                       <td className="px-6 py-4">
-                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border bg-emerald-50 text-emerald-600 border-emerald-200">
-                          {term.status === "CALCULATED" ? "Calculado" : term.status}
-                        </span>
+                        {(() => {
+                          const badge = getStatusBadge(term.status);
+                          return (
+                            <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="px-6 py-4 text-right">
-                        <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center justify-end gap-2">
+                          {term.status !== "PAID" && term.status !== "CLOSED" && (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/desligamentos/novo?id=${term.id}`)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                              title="Retomar / Editar Desligamento"
+                            >
+                              <Edit2 size={15} /> Retomar
+                            </button>
+                          )}
                           <button 
+                            type="button"
                             onClick={() => setSelectedTRCT(term)}
-                            className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-primary-600 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors cursor-pointer"
-                            title="Gerar TRCT"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-primary-600 bg-primary-50 rounded-lg hover:bg-primary-100 transition-colors cursor-pointer whitespace-nowrap"
+                            title="Visualizar TRCT"
                           >
-                            <FileText size={16} /> TRCT
+                            <FileText size={15} /> TRCT
                           </button>
+                          {term.status !== "PAID" && term.status !== "CLOSED" && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(term)}
+                              className="inline-flex items-center justify-center p-1.5 text-rose-600 bg-rose-50 rounded-lg hover:bg-rose-100 transition-colors cursor-pointer"
+                              title="Excluir Simulação"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

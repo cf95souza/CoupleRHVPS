@@ -14,7 +14,7 @@ import {
   DollarSign,
   Percent,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../../lib/apiClient";
 import { useCompany } from "../../contexts/CompanyContext";
 import { toast } from 'sonner';
@@ -29,6 +29,8 @@ export interface TRCTResult {
 
 export default function OffboardingWizard() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const terminationId = searchParams.get("id");
   const { selectedCompanyId } = useCompany();
   const [step, setStep] = useState(1);
   const [employees, setEmployees] = useState<any[]>([]);
@@ -71,9 +73,71 @@ export default function OffboardingWizard() {
         .eq("status", "ACTIVE");
 
       if (data) setEmployees(data);
+
+      if (terminationId) {
+        const { data: termData } = await supabase
+          .from("terminations")
+          .select("*")
+          .eq("id", terminationId)
+          .single();
+
+        if (termData) {
+          let empMatch = (data || []).find((e: any) => e.id === termData.contract_id);
+          if (!empMatch && termData.contract_id) {
+            const { data: singleContract } = await supabase
+              .from("employment_contracts")
+              .select(`
+                id,
+                status,
+                base_salary,
+                admission_date,
+                company_id,
+                workers (
+                  people (
+                    full_name,
+                    cpf
+                  )
+                ),
+                positions (title)
+              `)
+              .eq("id", termData.contract_id)
+              .single();
+            if (singleContract) {
+              empMatch = singleContract;
+              setEmployees((prev) => [singleContract, ...prev.filter((p) => p.id !== singleContract.id)]);
+            }
+          }
+
+          if (empMatch) setSelectedEmployee(empMatch);
+
+          const reverseReasonMap: Record<string, string> = {
+            WITHOUT_JUST_CAUSE_BY_EMPLOYER: "1",
+            BY_EMPLOYEE: "2",
+            WITH_JUST_CAUSE_BY_EMPLOYER: "3",
+            CONTRACT_EXPIRATION: "4",
+            MUTUAL_AGREEMENT: "5",
+          };
+          const reverseNoticeMap: Record<string, "worked" | "indemnified" | "waived"> = {
+            WORKED: "worked",
+            INDEMNIFIED: "indemnified",
+            WAIVED: "waived",
+          };
+
+          if (termData.termination_reason) {
+            setResignationReason(reverseReasonMap[termData.termination_reason] || "1");
+          }
+          if (termData.notice_period_type) {
+            setNoticeType(reverseNoticeMap[termData.notice_period_type] || "worked");
+          }
+          if (termData.notice_date) setNoticeDate(String(termData.notice_date).slice(0, 10));
+          if (termData.last_working_day) setResignationDate(String(termData.last_working_day).slice(0, 10));
+          if (termData.calculated_trct) setTrctResult(termData.calculated_trct);
+          setStep(2);
+        }
+      }
     }
     fetchData();
-  }, []);
+  }, [terminationId]);
 
   const filteredEmployees = employees.filter((emp) => {
     if (selectedCompanyId && emp.company_id !== selectedCompanyId) return false;

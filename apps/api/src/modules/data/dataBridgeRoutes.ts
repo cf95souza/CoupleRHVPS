@@ -123,6 +123,43 @@ const ALLOWED_RPC = new Set([
 ]);
 
 /**
+ * Serializa campos JSONB de work_shifts (shifts / schedule_data) para evitar
+ * que o driver pg converta arrays JS em arrays PostgreSQL ("{...}") em vez de JSON.
+ */
+function normalizeWorkShiftFields(record: Record<string, any>): void {
+  if (record.shifts !== undefined && record.shifts !== null && typeof record.shifts === 'object') {
+    record.shifts = JSON.stringify(record.shifts);
+  }
+  if (record.schedule_data !== undefined && record.schedule_data !== null && typeof record.schedule_data === 'object') {
+    record.schedule_data = JSON.stringify(record.schedule_data);
+  }
+  if (record.shifts !== undefined && record.schedule_data === undefined) {
+    record.schedule_data = record.shifts;
+  } else if (record.schedule_data !== undefined && record.shifts === undefined) {
+    record.shifts = record.schedule_data;
+  }
+}
+
+/**
+ * Normaliza campos de employee_deductions entre o formato do frontend (amount_type/value)
+ * e o formato legado do motor (percentage/fixed_amount).
+ */
+function normalizeEmployeeDeductionFields(record: Record<string, any>): void {
+  if (record.amount_type !== undefined && record.value !== undefined && record.value !== null) {
+    const numVal = Number(record.value);
+    if (String(record.amount_type).toUpperCase() === 'PERCENTAGE') {
+      record.amount_type = 'PERCENTAGE';
+      record.percentage = numVal;
+      record.fixed_amount = null;
+    } else {
+      record.amount_type = 'FIXED';
+      record.fixed_amount = numVal;
+      record.percentage = null;
+    }
+  }
+}
+
+/**
  * Normaliza um registro antes de INSERT/UPSERT no PostgreSQL 17,
  * preservando compatibilidade com colunas legadas e garantindo isolamento por tenant.
  */
@@ -205,6 +242,12 @@ function normalizeWriteRecord(
   }
   if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
     dataToInsert.variables = JSON.stringify(dataToInsert.variables);
+  }
+  if (resolvedTable === 'work_shifts') {
+    normalizeWorkShiftFields(dataToInsert);
+  }
+  if (resolvedTable === 'employee_deductions') {
+    normalizeEmployeeDeductionFields(dataToInsert);
   }
   if (resolvedTable === 'workers') {
     const workerColMap: Record<string, string> = {
@@ -1304,6 +1347,12 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
 
     if (resolvedTable === 'document_templates' && Array.isArray(updateData.variables)) {
       updateData.variables = JSON.stringify(updateData.variables);
+    }
+    if (resolvedTable === 'work_shifts') {
+      normalizeWorkShiftFields(updateData);
+    }
+    if (resolvedTable === 'employee_deductions') {
+      normalizeEmployeeDeductionFields(updateData);
     }
     if (resolvedTable === 'workers') {
       const workerColMap: Record<string, string> = {
