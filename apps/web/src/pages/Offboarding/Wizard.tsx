@@ -260,7 +260,10 @@ export default function OffboardingWizard() {
         // Update contract status
         const { error: contractError } = await supabase
           .from("employment_contracts")
-          .update({ status: noticeType === "worked" ? "ACTIVE" : "INACTIVE" })
+          .update({
+            status: noticeType === "worked" ? "ACTIVE" : "TERMINATED",
+            termination_date: noticeType === "worked" ? null : resignationDate,
+          })
           .eq("id", selectedEmployee.id);
 
         if (contractError) throw contractError;

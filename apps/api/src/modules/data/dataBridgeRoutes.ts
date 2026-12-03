@@ -300,6 +300,9 @@ function normalizeWriteRecord(
     }
   }
   if (resolvedTable === 'contracts') {
+    if (dataToInsert.status === 'INACTIVE') {
+      dataToInsert.status = 'TERMINATED';
+    }
     if (dataToInsert.work_schedule_id !== undefined) {
       delete dataToInsert.work_schedule_id;
     }
@@ -1392,6 +1395,9 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     }
     let syncContractShiftId: string | null = null;
     if (resolvedTable === 'contracts') {
+      if (updateData.status === 'INACTIVE') {
+        updateData.status = 'TERMINATED';
+      }
       if (updateData.work_schedule_id !== undefined) {
         syncContractShiftId = updateData.work_schedule_id || null;
         delete updateData.work_schedule_id;
