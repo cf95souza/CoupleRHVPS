@@ -1808,3 +1808,26 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - Layout interno reestruturado para hierarquia vertical limpa (`título + ícone compacto no topo`, `métrica tabular-nums em destaque` no centro e `rodapé separado com status + seta discreta`), com `min-w-0` e `truncate`, eliminando cortes de texto (`INCONSISTÊNCI...`, `Marcações ímpare...`).
   - Os 4 KPIs passaram a ser interativos (botões navegando diretamente para as abas `Dispositivos & Relógios`, `Tratamento & Inconsistências`, `Central de Aprovações` e `Importação AFD`).
 - **Botões do cabeçalho**: Adicionado `whitespace-nowrap shrink-0` em `Atualizar` e `Espelho & Fechamento` evitando quebra em 2 linhas no tablet.
+
+
+
+---
+
+### 47.15 Correção Integral da Importação de Arquivos AFD e Suporte a Lotes no Data Bridge (02/12/2026)
+
+- **Causas Raiz**:
+  1. `POST /api/v1/rpc/import_afd_punch_records` retornava **HTTP `403`** porque `import_afd_punch_records` não estava registrada em `ALLOWED_RPC` em `dataBridgeRoutes.ts`.
+  2. No fallback `supabase.from('time_punch_records').insert(batch)`, o endpoint `POST /api/v1/data/:table` (e `/upsert`) não suportava arrays no corpo da requisição, expandindo o array como objeto (`"0"`, `"1"`, ...) e causando **HTTP `400`** (`column "0" of relation "time_punch_records" does not exist`).
+  3. `apiClient.ts` não desempacotava `res?.data` em `insert` e `update`, deixando `newDevice.id` como `undefined` ao cadastrar automaticamente um novo REP durante a importação.
+- **Migration `0068_afd_import_enterprise_fix.sql`**:
+  - Adicionadas colunas `last_sync_at` em `public.time_devices` e `cpf`, `pis`, `raw_line`, `crc_ok` em `public.time_punch_records`.
+  - Criado índice único parcial `uq_time_punch_tenant_device_nsr (tenant_id, device_id, nsr) WHERE device_id IS NOT NULL AND nsr > 0` para idempotência real por NSR.
+  - Evoluída `trg_block_time_punch_tampering()` para manter bloqueio rigoroso da Portaria MTP 671/2021 contra alterações/exclusões, permitindo exclusivamente a conciliação inicial (`worker_id NULL -> NOT NULL`) com 100% dos dados originais intocados.
+  - Blindada `public.import_afd_punch_records` contra vazamento multi-tenant (`current_app_tenant_id()`), aproveitando vínculos pré-resolvidos + fallback por `cpf`/`pis`/`pis_pasep` (incluindo prefixos `0` e `8` de 12 dígitos) e cálculo nativo de `sha256_hash`.
+- **Backend (`apps/api/src/modules/data/dataBridgeRoutes.ts`)**:
+  - `import_afd_punch_records` autorizada em `ALLOWED_RPC` com checagem server-side da permissão `manage_time_tracking`, `p_tenant_id` forçado pelo token autenticado e serialização explícita `::jsonb`.
+  - `POST /api/v1/data/:table` e `POST /api/v1/data/:table/upsert` evoluídos para suportar inserção/upsert em lote (`Array.isArray`) em chunks seguros dentro de transação única (beneficiando AFD, Férias, Afastamentos e demais módulos).
+  - `PATCH /api/v1/data/:table` evoluído para suportar filtros `__in`, `__is` e `__neq` (viabilizando conciliação em lote `reconcileAfdPunches`).
+- **Frontend (`apps/web/src/lib/apiClient.ts` e `apps/web/src/services/timeTracking/afdImportService.ts`)**:
+  - `insert` e `update` agora desempacotam `res?.data ?? res` consistentemente.
+  - Contadores de `imported` e `duplicates` no relatório AFD sincronizados com `inserted_count` e `skipped_count` reais do banco.

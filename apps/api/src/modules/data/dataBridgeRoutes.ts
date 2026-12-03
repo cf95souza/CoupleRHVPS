@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { FastifyPluginAsync } from 'fastify';
 import { authenticate } from '../auth/authMiddleware.js';
 
@@ -111,6 +112,7 @@ const ALLOWED_RPC = new Set([
   'close_payroll_period',
   'reopen_payroll_period',
   'register_time_punch',
+  'import_afd_punch_records',
   'generate_vacation_periods',
   'update_tenant_user_access',
   'list_tenant_users_with_profiles',
@@ -119,6 +121,164 @@ const ALLOWED_RPC = new Set([
   'update_worker_document_status',
   'get_worker_personal_documents',
 ]);
+
+/**
+ * Normaliza um registro antes de INSERT/UPSERT no PostgreSQL 17,
+ * preservando compatibilidade com colunas legadas e garantindo isolamento por tenant.
+ */
+function normalizeWriteRecord(
+  resolvedTable: string,
+  rawRecord: Record<string, any>,
+  tenantId: string | null | undefined,
+  forceTenant: boolean
+): Record<string, any> {
+  const dataToInsert: Record<string, any> = { ...rawRecord };
+
+  if (!GLOBAL_TABLES_WITHOUT_TENANT.has(resolvedTable) && tenantId) {
+    if (forceTenant || dataToInsert.tenant_id === undefined) {
+      dataToInsert.tenant_id = tenantId;
+    }
+  }
+
+  if ((resolvedTable === 'payslips' || resolvedTable === 'payroll_variable_events') && dataToInsert.period_id !== undefined) {
+    if (!dataToInsert.payroll_period_id) dataToInsert.payroll_period_id = dataToInsert.period_id;
+    delete dataToInsert.period_id;
+  }
+  if (resolvedTable === 'payroll_variable_events' && dataToInsert.amount !== undefined) {
+    if (dataToInsert.manual_value === undefined) dataToInsert.manual_value = dataToInsert.amount;
+    delete dataToInsert.amount;
+  }
+  if (resolvedTable === 'payroll_variable_events' && dataToInsert.company_id !== undefined) {
+    delete dataToInsert.company_id;
+  }
+  if (resolvedTable === 'payroll_periods') {
+    const y = Number(dataToInsert.year);
+    const m = Number(dataToInsert.month);
+    if (!dataToInsert.competence_date && y && m) {
+      dataToInsert.competence_date = `${y}-${String(m).padStart(2, '0')}-01`;
+    }
+    if (!dataToInsert.payment_date && y && m) {
+      const nextMonth = m === 12 ? 1 : m + 1;
+      const nextYear = m === 12 ? y + 1 : y;
+      dataToInsert.payment_date = `${nextYear}-${String(nextMonth).padStart(2, '0')}-05`;
+    }
+  }
+  if (resolvedTable === 'rubrics' && dataToInsert.is_active !== undefined) {
+    if (!dataToInsert.status) dataToInsert.status = dataToInsert.is_active ? 'ACTIVE' : 'RETIRED';
+    delete dataToInsert.is_active;
+  }
+  if (resolvedTable === 'vacation_schedules') {
+    if (dataToInsert.vesting_period_id && !dataToInsert.vacation_period_id) {
+      dataToInsert.vacation_period_id = dataToInsert.vesting_period_id;
+    }
+    if (dataToInsert.days_taken !== undefined && dataToInsert.days_count === undefined) {
+      dataToInsert.days_count = dataToInsert.days_taken;
+    }
+    if (dataToInsert.cash_allowance_days !== undefined && dataToInsert.sell_days_count === undefined) {
+      dataToInsert.sell_days_count = dataToInsert.cash_allowance_days;
+    }
+  }
+  if (resolvedTable === 'vacation_periods') {
+    if (dataToInsert.start_date && !dataToInsert.acquisition_start) {
+      dataToInsert.acquisition_start = dataToInsert.start_date;
+    }
+    if (dataToInsert.end_date && !dataToInsert.acquisition_end) {
+      dataToInsert.acquisition_end = dataToInsert.end_date;
+    }
+    if (dataToInsert.concessive_end_date && !dataToInsert.concessive_end) {
+      dataToInsert.concessive_end = dataToInsert.concessive_end_date;
+    }
+    if (dataToInsert.earned_days !== undefined && dataToInsert.days_accrued === undefined) {
+      dataToInsert.days_accrued = dataToInsert.earned_days;
+    }
+    if (dataToInsert.taken_days !== undefined && dataToInsert.days_taken === undefined) {
+      dataToInsert.days_taken = dataToInsert.taken_days;
+    }
+  }
+  if (resolvedTable === 'employee_documents') {
+    if (dataToInsert.document_type && !dataToInsert.category) {
+      dataToInsert.category = dataToInsert.document_type;
+    }
+    if (dataToInsert.requires_employee_signature !== undefined && dataToInsert.requires_signature === undefined) {
+      dataToInsert.requires_signature = dataToInsert.requires_employee_signature;
+    }
+  }
+  if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
+    dataToInsert.variables = JSON.stringify(dataToInsert.variables);
+  }
+  if (resolvedTable === 'workers') {
+    const workerColMap: Record<string, string> = {
+      zip_code: 'address_zip',
+      street: 'address_street',
+      number: 'address_number',
+      complement: 'address_complement',
+      neighborhood: 'address_district',
+      city: 'address_city',
+      state: 'address_state',
+      account_type: 'bank_account_type',
+      pix_type: 'pix_key_type',
+    };
+    for (const [legacyKey, targetKey] of Object.entries(workerColMap)) {
+      if (dataToInsert[legacyKey] !== undefined) {
+        if (dataToInsert[targetKey] === undefined) dataToInsert[targetKey] = dataToInsert[legacyKey];
+        delete dataToInsert[legacyKey];
+      }
+    }
+    if (dataToInsert.agency !== undefined) {
+      dataToInsert.bank_agency = dataToInsert.agency_digit
+        ? `${dataToInsert.agency}-${dataToInsert.agency_digit}`
+        : dataToInsert.agency || null;
+      delete dataToInsert.agency;
+      delete dataToInsert.agency_digit;
+    }
+    if (dataToInsert.account_number !== undefined) {
+      dataToInsert.bank_account = dataToInsert.account_digit
+        ? `${dataToInsert.account_number}-${dataToInsert.account_digit}`
+        : dataToInsert.account_number || null;
+      delete dataToInsert.account_number;
+      delete dataToInsert.account_digit;
+    }
+  }
+  if (resolvedTable === 'contract_work_shifts') {
+    if (dataToInsert.work_schedule_id !== undefined) {
+      if (!dataToInsert.work_shift_id) dataToInsert.work_shift_id = dataToInsert.work_schedule_id;
+      delete dataToInsert.work_schedule_id;
+    }
+    if (dataToInsert.start_date !== undefined) {
+      if (!dataToInsert.valid_from) dataToInsert.valid_from = dataToInsert.start_date;
+      delete dataToInsert.start_date;
+    }
+    if (dataToInsert.end_date !== undefined) {
+      if (dataToInsert.valid_to === undefined) dataToInsert.valid_to = dataToInsert.end_date;
+      delete dataToInsert.end_date;
+    }
+    if (Array.isArray(dataToInsert.weekly_schedule)) {
+      dataToInsert.weekly_schedule = JSON.stringify(dataToInsert.weekly_schedule);
+    }
+  }
+  if (resolvedTable === 'contracts') {
+    if (dataToInsert.work_schedule_id !== undefined) {
+      delete dataToInsert.work_schedule_id;
+    }
+    if (dataToInsert.allow_cumulative_hazard_allowances !== undefined) {
+      delete dataToInsert.allow_cumulative_hazard_allowances;
+    }
+    if (!dataToInsert.establishment_id && dataToInsert.company_id) {
+      dataToInsert.establishment_id = dataToInsert.company_id;
+    }
+  }
+  if (resolvedTable === 'time_punch_records') {
+    if (!dataToInsert.sync_origin && dataToInsert.source === 'IMPORT') {
+      dataToInsert.sync_origin = 'REP_AFD';
+    }
+    if (!dataToInsert.sha256_hash) {
+      const seed = `${dataToInsert.tenant_id || ''}|${dataToInsert.device_id || ''}|${dataToInsert.nsr ?? ''}|${dataToInsert.punched_at || ''}`;
+      dataToInsert.sha256_hash = crypto.createHash('sha256').update(seed).digest('hex');
+    }
+  }
+
+  return dataToInsert;
+}
 
 /**
  * Remove blocos de relação embutida como "companies (...)" da string de seleção de colunas físicas
@@ -871,146 +1031,68 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       }
     }
 
-    const body = request.body as Record<string, any>;
+    const body = request.body as Record<string, any> | Record<string, any>[];
     if (!body || typeof body !== 'object') {
       return reply.status(400).send({ success: false, error: 'Corpo da requisição inválido.' });
     }
 
-    // Injeta tenant_id do contexto autenticado apenas em tabelas com isolamento por tenant
-    const dataToInsert: Record<string, any> = GLOBAL_TABLES_WITHOUT_TENANT.has(resolvedTable)
-      ? { ...body }
-      : { ...body, tenant_id: request.user!.tenant_id };
+    const isBatch = Array.isArray(body);
+    const rawItems = isBatch ? body : [body];
 
-    if ((resolvedTable === 'payslips' || resolvedTable === 'payroll_variable_events') && dataToInsert.period_id !== undefined) {
-      if (!dataToInsert.payroll_period_id) dataToInsert.payroll_period_id = dataToInsert.period_id;
-      delete dataToInsert.period_id;
+    if (rawItems.length === 0) {
+      return reply.status(201).send({ success: true, data: [] });
     }
-    if (resolvedTable === 'payroll_variable_events' && dataToInsert.amount !== undefined) {
-      if (dataToInsert.manual_value === undefined) dataToInsert.manual_value = dataToInsert.amount;
-      delete dataToInsert.amount;
-    }
-    if (resolvedTable === 'payroll_variable_events' && dataToInsert.company_id !== undefined) {
-      delete dataToInsert.company_id;
-    }
-    if (resolvedTable === 'rubrics' && dataToInsert.is_active !== undefined) {
-      if (!dataToInsert.status) dataToInsert.status = dataToInsert.is_active ? 'ACTIVE' : 'RETIRED';
-      delete dataToInsert.is_active;
-    }
-    if (resolvedTable === 'vacation_schedules') {
-      if (dataToInsert.vesting_period_id && !dataToInsert.vacation_period_id) {
-        dataToInsert.vacation_period_id = dataToInsert.vesting_period_id;
-      }
-      if (dataToInsert.days_taken !== undefined && dataToInsert.days_count === undefined) {
-        dataToInsert.days_count = dataToInsert.days_taken;
-      }
-      if (dataToInsert.cash_allowance_days !== undefined && dataToInsert.sell_days_count === undefined) {
-        dataToInsert.sell_days_count = dataToInsert.cash_allowance_days;
-      }
-    }
-    if (resolvedTable === 'vacation_periods') {
-      if (dataToInsert.start_date && !dataToInsert.acquisition_start) {
-        dataToInsert.acquisition_start = dataToInsert.start_date;
-      }
-      if (dataToInsert.end_date && !dataToInsert.acquisition_end) {
-        dataToInsert.acquisition_end = dataToInsert.end_date;
-      }
-      if (dataToInsert.concessive_end_date && !dataToInsert.concessive_end) {
-        dataToInsert.concessive_end = dataToInsert.concessive_end_date;
-      }
-      if (dataToInsert.earned_days !== undefined && dataToInsert.days_accrued === undefined) {
-        dataToInsert.days_accrued = dataToInsert.earned_days;
-      }
-      if (dataToInsert.taken_days !== undefined && dataToInsert.days_taken === undefined) {
-        dataToInsert.days_taken = dataToInsert.taken_days;
-      }
-    }
-    if (resolvedTable === 'employee_documents') {
-      if (dataToInsert.document_type && !dataToInsert.category) {
-        dataToInsert.category = dataToInsert.document_type;
-      }
-      if (dataToInsert.requires_employee_signature !== undefined && dataToInsert.requires_signature === undefined) {
-        dataToInsert.requires_signature = dataToInsert.requires_employee_signature;
-      }
-    }
-    if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
-      dataToInsert.variables = JSON.stringify(dataToInsert.variables);
-    }
-    if (resolvedTable === 'workers') {
-      const workerColMap: Record<string, string> = {
-        zip_code: 'address_zip',
-        street: 'address_street',
-        number: 'address_number',
-        complement: 'address_complement',
-        neighborhood: 'address_district',
-        city: 'address_city',
-        state: 'address_state',
-        account_type: 'bank_account_type',
-        pix_type: 'pix_key_type',
-      };
-      for (const [legacyKey, targetKey] of Object.entries(workerColMap)) {
-        if (dataToInsert[legacyKey] !== undefined) {
-          if (dataToInsert[targetKey] === undefined) dataToInsert[targetKey] = dataToInsert[legacyKey];
-          delete dataToInsert[legacyKey];
-        }
-      }
-      if (dataToInsert.agency !== undefined) {
-        dataToInsert.bank_agency = dataToInsert.agency_digit
-          ? `${dataToInsert.agency}-${dataToInsert.agency_digit}`
-          : dataToInsert.agency || null;
-        delete dataToInsert.agency;
-        delete dataToInsert.agency_digit;
-      }
-      if (dataToInsert.account_number !== undefined) {
-        dataToInsert.bank_account = dataToInsert.account_digit
-          ? `${dataToInsert.account_number}-${dataToInsert.account_digit}`
-          : dataToInsert.account_number || null;
-        delete dataToInsert.account_number;
-        delete dataToInsert.account_digit;
-      }
-    }
-    if (resolvedTable === 'contract_work_shifts') {
-      if (dataToInsert.work_schedule_id !== undefined) {
-        if (!dataToInsert.work_shift_id) dataToInsert.work_shift_id = dataToInsert.work_schedule_id;
-        delete dataToInsert.work_schedule_id;
-      }
-      if (dataToInsert.start_date !== undefined) {
-        if (!dataToInsert.valid_from) dataToInsert.valid_from = dataToInsert.start_date;
-        delete dataToInsert.start_date;
-      }
-      if (dataToInsert.end_date !== undefined) {
-        if (dataToInsert.valid_to === undefined) dataToInsert.valid_to = dataToInsert.end_date;
-        delete dataToInsert.end_date;
-      }
-      if (Array.isArray(dataToInsert.weekly_schedule)) {
-        dataToInsert.weekly_schedule = JSON.stringify(dataToInsert.weekly_schedule);
-      }
-    }
-    if (resolvedTable === 'contracts') {
-      if (dataToInsert.work_schedule_id !== undefined) {
-        delete dataToInsert.work_schedule_id;
-      }
-      if (dataToInsert.allow_cumulative_hazard_allowances !== undefined) {
-        delete dataToInsert.allow_cumulative_hazard_allowances;
-      }
-      if (!dataToInsert.establishment_id && dataToInsert.company_id) {
-        dataToInsert.establishment_id = dataToInsert.company_id;
-      }
-    }
-    const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
-    const placeholders = cols.map((_, i) => `$${i + 1}`);
-    const vals = cols.map((c) => dataToInsert[c]);
 
-    const sql = `INSERT INTO public."${resolvedTable}" (${cols.map((c) => `"${c}"`).join(', ')})
-                 VALUES (${placeholders.join(', ')})
-                 RETURNING *;`;
+    const normalizedItems = rawItems.map((item) =>
+      normalizeWriteRecord(resolvedTable, item && typeof item === 'object' ? item : {}, request.user!.tenant_id, true)
+    );
+
+    const colSet = new Set<string>();
+    for (const item of normalizedItems) {
+      for (const k of Object.keys(item)) {
+        const cleanCol = k.replace(/[^a-zA-Z0-9_]/g, '');
+        if (cleanCol) colSet.add(cleanCol);
+      }
+    }
+    const cols = Array.from(colSet);
+    if (cols.length === 0) {
+      return reply.status(400).send({ success: false, error: 'Nenhuma coluna válida para inserção.' });
+    }
+
+    const colListSql = cols.map((c) => `"${c}"`).join(', ');
+    const CHUNK_SIZE = Math.max(1, Math.min(500, Math.floor(30000 / cols.length)));
 
     try {
-      const created = await request.withContext(async (client) => {
-        const { rows } = await client.query(sql, vals);
-        return rows[0];
+      const createdRows = await request.withContext(async (client) => {
+        const inserted: any[] = [];
+        for (let start = 0; start < normalizedItems.length; start += CHUNK_SIZE) {
+          const chunk = normalizedItems.slice(start, start + CHUNK_SIZE);
+          const vals: any[] = [];
+          const rowPlaceholders: string[] = [];
+          let paramIdx = 1;
+
+          for (const row of chunk) {
+            const ph: string[] = [];
+            for (const c of cols) {
+              ph.push(`$${paramIdx++}`);
+              vals.push(row[c] === undefined ? null : row[c]);
+            }
+            rowPlaceholders.push(`(${ph.join(', ')})`);
+          }
+
+          const sql = `INSERT INTO public."${resolvedTable}" (${colListSql})
+                       VALUES ${rowPlaceholders.join(', ')}
+                       RETURNING *;`;
+          const { rows } = await client.query(sql, vals);
+          inserted.push(...rows);
+        }
+        return inserted;
       });
 
-      return reply.status(201).send({ success: true, data: created });
+      return reply.status(201).send({
+        success: true,
+        data: isBatch ? createdRows : createdRows[0],
+      });
     } catch (err: any) {
       return reply.status(400).send({ success: false, error: err.message });
     }
@@ -1029,23 +1111,44 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
     }
 
-    const rawBody = request.body as Record<string, any>;
-    const body = (rawBody?.data && typeof rawBody.data === 'object') ? rawBody.data : rawBody;
-    const explicitConflict = rawBody?.onConflict || (request.query as any)?.onConflict;
-
-    const dataToInsert: Record<string, any> = { ...body };
-    if (
-      !GLOBAL_TABLES_WITHOUT_TENANT.has(resolvedTable) &&
-      request.user?.tenant_id &&
-      dataToInsert.tenant_id === undefined
-    ) {
-      dataToInsert.tenant_id = request.user.tenant_id;
+    if (LEGAL_PARAM_TABLES.has(resolvedTable) && request.user?.role !== 'system_admin') {
+      const allowed = await request.withContext(async (client) => {
+        const { rows } = await client.query(
+          'SELECT public.has_permission($1::uuid, $2::text) AS ok;',
+          [request.user!.tenant_id, 'manage_legal_parameters']
+        );
+        return rows[0]?.ok === true;
+      });
+      if (!allowed) {
+        return reply.status(403).send({
+          success: false,
+          error: 'Acesso negado: perfil sem permissão manage_legal_parameters para alterar tabelas legais.',
+        });
+      }
     }
 
+    const rawBody = request.body as Record<string, any> | Record<string, any>[];
+    const unwrapped = !Array.isArray(rawBody) && rawBody?.data && typeof rawBody.data === 'object'
+      ? rawBody.data
+      : rawBody;
+    const explicitConflict = (!Array.isArray(rawBody) ? rawBody?.onConflict : undefined) || (request.query as any)?.onConflict;
+
+    const isBatch = Array.isArray(unwrapped);
+    const rawItems = isBatch ? unwrapped : [unwrapped];
+
+    if (rawItems.length === 0) {
+      return reply.status(200).send({ success: true, data: [] });
+    }
+
+    const normalizedItems = rawItems.map((item) =>
+      normalizeWriteRecord(resolvedTable, item && typeof item === 'object' ? item : {}, request.user?.tenant_id, false)
+    );
+
+    const firstRow = normalizedItems[0] || {};
     const rawConflict =
       typeof explicitConflict === 'string' && explicitConflict.trim().length > 0
         ? explicitConflict
-        : dataToInsert.id
+        : firstRow.id
         ? 'id'
         : resolvedTable === 'terminations'
         ? 'contract_id'
@@ -1060,105 +1163,54 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       conflictCols.push('id');
     }
 
-    if (resolvedTable === 'payroll_periods') {
-      const y = Number(dataToInsert.year);
-      const m = Number(dataToInsert.month);
-      if (!dataToInsert.competence_date && y && m) {
-        dataToInsert.competence_date = `${y}-${String(m).padStart(2, '0')}-01`;
-      }
-      if (!dataToInsert.payment_date && y && m) {
-        const nextMonth = m === 12 ? 1 : m + 1;
-        const nextYear = m === 12 ? y + 1 : y;
-        dataToInsert.payment_date = `${nextYear}-${String(nextMonth).padStart(2, '0')}-05`;
+    const colSet = new Set<string>();
+    for (const item of normalizedItems) {
+      for (const k of Object.keys(item)) {
+        const cleanCol = k.replace(/[^a-zA-Z0-9_]/g, '');
+        if (cleanCol) colSet.add(cleanCol);
       }
     }
-
-    if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
-      dataToInsert.variables = JSON.stringify(dataToInsert.variables);
-    }
-    if (resolvedTable === 'workers') {
-      const workerColMap: Record<string, string> = {
-        zip_code: 'address_zip',
-        street: 'address_street',
-        number: 'address_number',
-        complement: 'address_complement',
-        neighborhood: 'address_district',
-        city: 'address_city',
-        state: 'address_state',
-        account_type: 'bank_account_type',
-        pix_type: 'pix_key_type',
-      };
-      for (const [legacyKey, targetKey] of Object.entries(workerColMap)) {
-        if (dataToInsert[legacyKey] !== undefined) {
-          if (dataToInsert[targetKey] === undefined) dataToInsert[targetKey] = dataToInsert[legacyKey];
-          delete dataToInsert[legacyKey];
-        }
-      }
-      if (dataToInsert.agency !== undefined) {
-        dataToInsert.bank_agency = dataToInsert.agency_digit
-          ? `${dataToInsert.agency}-${dataToInsert.agency_digit}`
-          : dataToInsert.agency || null;
-        delete dataToInsert.agency;
-        delete dataToInsert.agency_digit;
-      }
-      if (dataToInsert.account_number !== undefined) {
-        dataToInsert.bank_account = dataToInsert.account_digit
-          ? `${dataToInsert.account_number}-${dataToInsert.account_digit}`
-          : dataToInsert.account_number || null;
-        delete dataToInsert.account_number;
-        delete dataToInsert.account_digit;
-      }
-    }
-    if (resolvedTable === 'contract_work_shifts') {
-      if (dataToInsert.work_schedule_id !== undefined) {
-        if (!dataToInsert.work_shift_id) dataToInsert.work_shift_id = dataToInsert.work_schedule_id;
-        delete dataToInsert.work_schedule_id;
-      }
-      if (dataToInsert.start_date !== undefined) {
-        if (!dataToInsert.valid_from) dataToInsert.valid_from = dataToInsert.start_date;
-        delete dataToInsert.start_date;
-      }
-      if (dataToInsert.end_date !== undefined) {
-        if (dataToInsert.valid_to === undefined) dataToInsert.valid_to = dataToInsert.end_date;
-        delete dataToInsert.end_date;
-      }
-      if (Array.isArray(dataToInsert.weekly_schedule)) {
-        dataToInsert.weekly_schedule = JSON.stringify(dataToInsert.weekly_schedule);
-      }
-    }
-    if (resolvedTable === 'contracts') {
-      if (dataToInsert.work_schedule_id !== undefined) {
-        delete dataToInsert.work_schedule_id;
-      }
-      if (dataToInsert.allow_cumulative_hazard_allowances !== undefined) {
-        delete dataToInsert.allow_cumulative_hazard_allowances;
-      }
-      if (!dataToInsert.establishment_id && dataToInsert.company_id) {
-        dataToInsert.establishment_id = dataToInsert.company_id;
-      }
-    }
-    const cols = Object.keys(dataToInsert).map((k) => k.replace(/[^a-zA-Z0-9_]/g, ''));
-    const placeholders = cols.map((_, i) => `$${i + 1}`);
-    const vals = cols.map((c) => dataToInsert[c]);
-
+    const cols = Array.from(colSet);
     const updateCols = cols.filter((c) => !conflictCols.includes(c) && c !== 'id' && c !== 'created_at');
     const updateClauses = updateCols.map((c) => `"${c}" = EXCLUDED."${c}"`).join(', ');
     const conflictTargetSql = conflictCols.map((c) => `"${c}"`).join(', ');
-
-    const sql = `
-      INSERT INTO public."${resolvedTable}" (${cols.map((c) => `"${c}"`).join(', ')})
-      VALUES (${placeholders.join(', ')})
-      ON CONFLICT (${conflictTargetSql}) DO UPDATE SET ${updateClauses.length > 0 ? updateClauses : `"${conflictCols[0]}" = EXCLUDED."${conflictCols[0]}"`}
-      RETURNING *;
-    `;
+    const colListSql = cols.map((c) => `"${c}"`).join(', ');
+    const CHUNK_SIZE = Math.max(1, Math.min(500, Math.floor(30000 / Math.max(1, cols.length))));
 
     try {
-      const saved = await request.withContext(async (client) => {
-        const { rows } = await client.query(sql, vals);
-        return rows[0];
+      const savedRows = await request.withContext(async (client) => {
+        const results: any[] = [];
+        for (let start = 0; start < normalizedItems.length; start += CHUNK_SIZE) {
+          const chunk = normalizedItems.slice(start, start + CHUNK_SIZE);
+          const vals: any[] = [];
+          const rowPlaceholders: string[] = [];
+          let paramIdx = 1;
+
+          for (const row of chunk) {
+            const ph: string[] = [];
+            for (const c of cols) {
+              ph.push(`$${paramIdx++}`);
+              vals.push(row[c] === undefined ? null : row[c]);
+            }
+            rowPlaceholders.push(`(${ph.join(', ')})`);
+          }
+
+          const sql = `
+            INSERT INTO public."${resolvedTable}" (${colListSql})
+            VALUES ${rowPlaceholders.join(', ')}
+            ON CONFLICT (${conflictTargetSql}) DO UPDATE SET ${updateClauses.length > 0 ? updateClauses : `"${conflictCols[0]}" = EXCLUDED."${conflictCols[0]}"`}
+            RETURNING *;
+          `;
+          const { rows } = await client.query(sql, vals);
+          results.push(...rows);
+        }
+        return results;
       });
 
-      return reply.status(200).send({ success: true, data: saved });
+      return reply.status(200).send({
+        success: true,
+        data: isBatch ? savedRows : savedRows[0],
+      });
     } catch (err: any) {
       return reply.status(400).send({ success: false, error: err.message });
     }
@@ -1336,11 +1388,44 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
 
     const whereConditions: string[] = [];
     Object.entries(filters).forEach(([k, v]) => {
-      const col = k.replace(/[^a-zA-Z0-9_]/g, '');
-      if (col) {
-        whereConditions.push(`"${col}" = $${idx}`);
-        values.push(v);
-        idx++;
+      if (k.endsWith('__in')) {
+        const col = k.slice(0, -4).replace(/[^a-zA-Z0-9_]/g, '');
+        const list = Array.isArray(v)
+          ? v
+          : String(v || '')
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+        if (col && list.length > 0) {
+          const ph = list.map((item) => {
+            values.push(item);
+            return `$${idx++}`;
+          });
+          whereConditions.push(`"${col}" IN (${ph.join(', ')})`);
+        }
+      } else if (k.endsWith('__is')) {
+        const col = k.slice(0, -4).replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          if (v === null || String(v).toLowerCase() === 'null') {
+            whereConditions.push(`"${col}" IS NULL`);
+          } else {
+            whereConditions.push(`"${col}" IS NOT NULL`);
+          }
+        }
+      } else if (k.endsWith('__neq')) {
+        const col = k.slice(0, -5).replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          whereConditions.push(`"${col}" <> $${idx}`);
+          values.push(v);
+          idx++;
+        }
+      } else {
+        const col = k.replace(/[^a-zA-Z0-9_]/g, '');
+        if (col) {
+          whereConditions.push(`"${col}" = $${idx}`);
+          values.push(v);
+          idx++;
+        }
       }
     });
 
@@ -1448,11 +1533,53 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     const body = (request.body as Record<string, any>) || {};
 
     try {
+      if (functionName === 'import_afd_punch_records') {
+        if (request.user?.role !== 'system_admin') {
+          const allowed = await request.withContext(async (client) => {
+            const { rows } = await client.query(
+              'SELECT public.has_permission($1::uuid, $2::text) AS ok;',
+              [request.user!.tenant_id, 'manage_time_tracking']
+            );
+            return rows[0]?.ok === true;
+          });
+          if (!allowed) {
+            return reply.status(403).send({
+              success: false,
+              error: 'Acesso negado: perfil sem permissão manage_time_tracking para importar arquivos AFD.',
+            });
+          }
+        }
+
+        const punchesArray = Array.isArray(body.p_punches) ? body.p_punches : [];
+        const result = await request.withContext(async (client) => {
+          const { rows } = await client.query(
+            `SELECT public.import_afd_punch_records($1::uuid, $2::uuid, $3::uuid, $4::jsonb) AS res;`,
+            [
+              request.user!.tenant_id,
+              body.p_company_id || null,
+              body.p_device_id || null,
+              JSON.stringify(punchesArray),
+            ]
+          );
+          return rows[0]?.res;
+        });
+
+        return reply.send({ success: true, data: result });
+      }
+
       const result = await request.withContext(async (client) => {
-        const keys = Object.keys(body);
-        const placeholders = keys.map((_, i) => `$${i + 1}`).join(', ');
+        const entries = Object.entries(body);
+        const params: any[] = [];
+        const placeholders = entries.map(([, val], i) => {
+          if (val !== null && typeof val === 'object') {
+            params.push(JSON.stringify(val));
+            return `$${i + 1}::jsonb`;
+          }
+          params.push(val);
+          return `$${i + 1}`;
+        }).join(', ');
         const sql = `SELECT public."${functionName}"(${placeholders}) AS res;`;
-        const { rows } = await client.query(sql, Object.values(body));
+        const { rows } = await client.query(sql, params);
         return rows[0]?.res;
       });
 

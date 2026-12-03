@@ -442,13 +442,13 @@ export class QueryBuilder implements PromiseLike<{ data: any; error: any; count?
 
       if (this.mutationType === 'insert') {
         const res = await apiClient.post<any>(`/api/v1/data/${this.table}`, this.mutationData);
-        result = { data: res, error: null };
+        result = { data: res?.data ?? res, error: null };
       } else if (this.mutationType === 'update') {
         const res = await apiClient.patch<any>(`/api/v1/data/${this.table}`, {
           data: this.mutationData,
           filters: this.filters,
         });
-        result = { data: res, error: null };
+        result = { data: res?.data ?? res, error: null };
       } else if (this.mutationType === 'upsert') {
         const payload = this.upsertOptions
           ? { data: this.mutationData, onConflict: this.upsertOptions.onConflict }

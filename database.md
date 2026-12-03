@@ -18091,3 +18091,15 @@ ALTER TABLE public.contracts
 ### Migration `0066_profile_tabs_compat_and_rls.sql` (02/12/2026)
 - Criada tabela `public.employment_contract_history` com RLS (`ENABLE` + `FORCE`) e policy de isolamento por tenant.
 - Adicionadas colunas e triggers de compatibilidade em `public.contract_salaries` (`old_salary`, `new_salary`, `percentage` + RLS), `public.payroll_loans` (`company_id`, `bank_name`, `current_installment`, `end_date`, `provision_on_advance`, `advance_provision_percentage`, `status`, `notes`) e `public.payroll_fixed_events` (`value`, `quantity`, `start_date`, `end_date`, `notes`).
+
+
+
+---
+
+## Migration `0068_afd_import_enterprise_fix.sql` (02/12/2026)
+
+- **`public.time_devices`**: Adicionada coluna `last_sync_at TIMESTAMPTZ`.
+- **`public.time_punch_records`**: Adicionadas colunas `cpf VARCHAR(14)`, `pis VARCHAR(20)`, `raw_line TEXT` e `crc_ok BOOLEAN NOT NULL DEFAULT TRUE`.
+- **Idempotência de NSR**: Criado índice único parcial `uq_time_punch_tenant_device_nsr (tenant_id, device_id, nsr) WHERE device_id IS NOT NULL AND nsr > 0`.
+- **`public.trg_block_time_punch_tampering()`**: Mantém bloqueio estrito da Portaria MTP 671/2021 contra alterações/exclusões de marcações, permitindo exclusivamente a conciliação inicial (`worker_id NULL -> NOT NULL`) mantendo 100% dos campos originais intocados.
+- **`public.import_afd_punch_records(UUID, UUID, UUID, JSONB)`**: Blindagem multi-tenant com `public.current_app_tenant_id()`, aproveitamento de `worker_id`/`contract_id` pré-resolvidos + fallback por `cpf`/`pis`/`pis_pasep` (com normalização de 12 dígitos prefixos `0`/`8`), geração nativa `sha256()` e `GRANT EXECUTE` para `couplerh_app`.

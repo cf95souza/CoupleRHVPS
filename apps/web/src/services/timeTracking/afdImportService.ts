@@ -455,7 +455,8 @@ export class AfdImportService {
           .from('time_punch_records')
           .select('nsr')
           .eq('tenant_id', tenant_id)
-          .eq('device_id', deviceId);
+          .eq('device_id', deviceId)
+          .limit(1000);
 
         if (punchesRaw && punchesRaw.length > 0) {
           existingPunches = new Set(punchesRaw.map((p: any) => `${deviceId}:${p.nsr}`));
@@ -491,6 +492,8 @@ export class AfdImportService {
       const BATCH_SIZE = 500;
       let maxNsr = 0;
       let rpcAvailable = true;
+      let persistedInserted = 0;
+      let persistedSkipped = 0;
 
       for (let i = 0; i < importResult.recordsToInsert.length; i += BATCH_SIZE) {
         const batch = importResult.recordsToInsert.slice(i, i + BATCH_SIZE).map((r) => {
@@ -513,7 +516,7 @@ export class AfdImportService {
         });
 
         if (rpcAvailable && typeof supabase.rpc === 'function') {
-          const { error: rpcErr } = await supabase.rpc('import_afd_punch_records', {
+          const { data: rpcRes, error: rpcErr } = await supabase.rpc('import_afd_punch_records', {
             p_tenant_id: tenant_id,
             p_company_id: company_id || null,
             p_device_id: deviceId || null,
@@ -521,10 +524,12 @@ export class AfdImportService {
           });
 
           if (!rpcErr) {
+            persistedInserted += Number(rpcRes?.inserted_count ?? batch.length);
+            persistedSkipped += Number(rpcRes?.skipped_count ?? 0);
             continue;
           }
 
-          // Fallback se a RPC ainda não foi criada no banco
+          // Fallback apenas se a RPC ainda não estiver disponível
           rpcAvailable = false;
         }
 
@@ -536,7 +541,11 @@ export class AfdImportService {
           console.error('Erro ao persistir lote de batidas AFD:', insertErr);
           throw new Error(`Falha ao gravar batidas no banco de dados: ${insertErr.message}`);
         }
+        persistedInserted += batch.length;
       }
+
+      const finalImportedCount = importResult.recordsToInsert.length > 0 ? persistedInserted : 0;
+      const finalDuplicateCount = importResult.report.duplicate_records + persistedSkipped;
 
       // 9. Registro em afd_files
       const { data: userData } = await supabase.auth.getUser();
@@ -553,8 +562,8 @@ export class AfdImportService {
           period_start: parsed.header?.periodStart || null,
           period_end: parsed.header?.periodEnd || null,
           total_records: importResult.report.total_records,
-          imported_records: importResult.report.imported_records,
-          duplicate_records: importResult.report.duplicate_records,
+          imported_records: finalImportedCount,
+          duplicate_records: finalDuplicateCount,
           rejected_records: importResult.report.rejected_records,
           status: 'IMPORTED',
           uploaded_by: userData?.user?.id || null
@@ -595,8 +604,8 @@ export class AfdImportService {
       return {
         success: true,
         total_records: importResult.report.total_records,
-        imported: importResult.report.imported_records,
-        duplicates: importResult.report.duplicate_records,
+        imported: finalImportedCount,
+        duplicates: finalDuplicateCount,
         rejected: importResult.report.rejected_records,
         warnings: importResult.report.warnings,
         file_hash: fileHash
