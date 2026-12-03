@@ -77,17 +77,19 @@ export default function EmployeesList() {
             id,
             worker_id,
             status,
+            admission_date,
             positions (title),
             departments (name)
           `)
           .in('worker_id', workerIds)
-          .eq('status', 'ACTIVE');
+          .order('admission_date', { ascending: false });
           
         if (contractsError) throw contractsError;
 
-        // Mescla os dados
+        // Mescla os dados priorizando contrato ativo; caso contrário, mantém o último contrato (ex: TERMINATED)
         const merged: WorkerData[] = workersData.map((w: any) => {
-          const contract = contractsData?.find(c => c.worker_id === w.id);
+          const workerContracts = (contractsData || []).filter(c => c.worker_id === w.id);
+          const contract = workerContracts.find(c => c.status === 'ACTIVE') || workerContracts[0];
           return {
             id: w.id,
             esocial_matricula: w.esocial_matricula,
@@ -265,13 +267,22 @@ export default function EmployeesList() {
                       )}
                     </td>
                     <td className="px-6 py-4">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border ${
-                        item.contract?.status === 'ACTIVE' 
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-slate-50 text-slate-600 border-slate-200'
-                      }`}>
-                        {item.contract?.status === 'ACTIVE' ? 'Ativo' : 'Inativo/Sem Contrato'}
-                      </span>
+                      {(() => {
+                        const st = item.contract?.status;
+                        const statusMap: Record<string, { label: string; cls: string }> = {
+                          ACTIVE: { label: 'Ativo', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+                          TERMINATED: { label: 'Desligado', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+                          LEAVE: { label: 'Afastado', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+                          VACATION: { label: 'Férias', cls: 'bg-sky-50 text-sky-700 border-sky-200' },
+                          SUSPENDED: { label: 'Suspenso', cls: 'bg-orange-50 text-orange-700 border-orange-200' },
+                        };
+                        const badge = (st && statusMap[st]) || { label: 'Sem Contrato', cls: 'bg-slate-50 text-slate-600 border-slate-200' };
+                        return (
+                          <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-6 py-4 text-right">
                       <button 

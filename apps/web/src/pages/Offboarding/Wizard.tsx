@@ -18,6 +18,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "../../lib/apiClient";
 import { useCompany } from "../../contexts/CompanyContext";
 import { toast } from 'sonner';
+import { confirmDialog } from '../../components/ConfirmDialogProvider';
 
 export interface TRCTResult {
   proventos: any;
@@ -211,8 +212,16 @@ export default function OffboardingWizard() {
     }
   };
 
-  const handleSaveTRCT = async () => {
+  const handleSaveTRCT = async (mode: "SIMULATION" | "APPROVE" = "APPROVE") => {
     if (!selectedEmployee || !trctResult) return;
+    if (mode === "APPROVE") {
+      const empName = selectedEmployee.workers?.people?.full_name || "este colaborador";
+      const ok = await confirmDialog(
+        `Deseja efetivar o desligamento de ${empName}? O contrato será atualizado com a data de desligamento.`
+      );
+      if (!ok) return;
+    }
+
     setIsSaving(true);
     try {
       const { data: userData } = await supabase.auth.getUser();
@@ -242,7 +251,9 @@ export default function OffboardingWizard() {
         };
         const noticeEnum = noticeMap[noticeType] || "WORKED";
 
-        // Create termination record (upsert in case of previous partial failure)
+        const nextStatus = mode === "APPROVE" ? "APPROVED" : "CALCULATED";
+
+        // Create/update termination record
         const { error: terminationError } = await supabase.from("terminations").upsert({
           tenant_id: tenantData.tenant_id,
           contract_id: selectedEmployee.id,
@@ -250,25 +261,33 @@ export default function OffboardingWizard() {
           notice_period_type: noticeEnum,
           notice_date: noticeDate || resignationDate,
           last_working_day: resignationDate,
+          gross_amount: Number(trctResult?.totais?.bruto || 0),
+          deductions_amount: Number(trctResult?.totais?.descontos || 0),
+          net_amount: Number(trctResult?.totais?.liquido || 0),
+          fgts_fine_amount: Number(trctResult?.encargos?.multaFGTS || 0),
           fgts_fine_percentage: (trctResult.encargos.percentualMulta * 100),
-          status: "CALCULATED",
+          status: nextStatus,
           calculated_trct: trctResult,
         }, { onConflict: 'contract_id' });
 
         if (terminationError) throw terminationError;
 
-        // Update contract status
-        const { error: contractError } = await supabase
-          .from("employment_contracts")
-          .update({
-            status: noticeType === "worked" ? "ACTIVE" : "TERMINATED",
-            termination_date: noticeType === "worked" ? null : resignationDate,
-          })
-          .eq("id", selectedEmployee.id);
+        if (mode === "APPROVE") {
+          // Só encerra o contrato quando o desligamento é efetivado
+          const { error: contractError } = await supabase
+            .from("employment_contracts")
+            .update({
+              status: noticeType === "worked" ? "ACTIVE" : "TERMINATED",
+              termination_date: resignationDate,
+            })
+            .eq("id", selectedEmployee.id);
 
-        if (contractError) throw contractError;
+          if (contractError) throw contractError;
+          toast.success("Desligamento efetivado com sucesso!");
+        } else {
+          toast.success("Simulação de rescisão salva! O colaborador permanece ativo até a efetivação.");
+        }
 
-        toast.success("Rescisão calculada e salva com sucesso!");
         navigate("/desligamentos");
       }
     } catch (err: any) {
@@ -830,18 +849,30 @@ export default function OffboardingWizard() {
               </div>
               <div className="flex flex-col sm:flex-row justify-end gap-3 w-full">
                 <button
+                  type="button"
                   onClick={() => setShowTRCT(false)}
                   disabled={isSaving}
-                  className="w-full sm:w-auto px-6 py-3 rounded-xl font-semibold text-slate-600 bg-white border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition-all disabled:opacity-50"
+                  className="w-full sm:w-auto px-5 py-3 rounded-xl font-semibold text-slate-600 bg-white border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 transition-all disabled:opacity-50 cursor-pointer"
                 >
-                  Fechar Simulação
+                  Voltar
                 </button>
                 <button
-                  onClick={handleSaveTRCT}
+                  type="button"
+                  onClick={() => handleSaveTRCT("SIMULATION")}
                   disabled={isSaving}
-                  className="w-full sm:w-auto px-6 py-3 rounded-xl font-semibold text-white bg-rose-600 hover:bg-rose-700 shadow-lg shadow-rose-600/30 hover:shadow-rose-600/40 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="w-full sm:w-auto px-5 py-3 rounded-xl font-semibold text-slate-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                 >
-                  {isSaving ? "Processando..." : "Confirmar Desligamento"}
+                  <Save size={16} />
+                  {isSaving ? "Salvando..." : "Salvar Simulação"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveTRCT("APPROVE")}
+                  disabled={isSaving}
+                  className="w-full sm:w-auto px-6 py-3 rounded-xl font-semibold text-white bg-rose-600 hover:bg-rose-700 shadow-lg shadow-rose-600/30 hover:shadow-rose-600/40 transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  <Check size={16} />
+                  {isSaving ? "Processando..." : "Efetivar Desligamento"}
                 </button>
               </div>
             </div>

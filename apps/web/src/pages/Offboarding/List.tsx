@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Search, UserMinus, ChevronRight, Loader2, Edit2, FileText, Trash2 } from "lucide-react";
+import { Search, UserMinus, ChevronRight, Loader2, Edit2, FileText, Trash2, CheckCircle2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "../../lib/apiClient";
 import { formatDate } from "../../lib/dateUtils";
@@ -12,6 +12,8 @@ interface Termination {
   id: string;
   contract_id: string;
   last_working_day: string;
+  notice_period_type?: string;
+  net_amount?: number;
   status: string;
   calculated_trct: any;
   employment_contracts: {
@@ -114,18 +116,48 @@ export default function TerminationsList() {
     }
   };
 
+  const handleApprove = async (term: Termination) => {
+    const name = term.employment_contracts?.workers?.people?.full_name || "este colaborador";
+    if (!await confirmDialog(`Deseja efetivar o desligamento de ${name}? O contrato será encerrado como Desligado.`)) return;
+    try {
+      const { error: termErr } = await supabase
+        .from("terminations")
+        .update({ status: "APPROVED" })
+        .eq("id", term.id);
+      if (termErr) throw termErr;
+
+      const isWorked = term.notice_period_type === "WORKED";
+      const { error: contractErr } = await supabase
+        .from("employment_contracts")
+        .update({
+          status: isWorked ? "ACTIVE" : "TERMINATED",
+          termination_date: term.last_working_day,
+        })
+        .eq("id", term.contract_id);
+      if (contractErr) throw contractErr;
+
+      toast.success("Desligamento efetivado com sucesso!");
+      setTerminations((prev) =>
+        prev.map((item) => (item.id === term.id ? { ...item, status: "APPROVED" } : item))
+      );
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao efetivar desligamento.");
+    }
+  };
+
   const getStatusBadge = (status: string) => {
     switch (status) {
       case "CALCULATED":
-        return { label: "Calculado", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
       case "DRAFT":
       case "SIMULATED":
         return { label: "Simulação", cls: "bg-amber-50 text-amber-700 border-amber-200" };
       case "APPROVED":
-        return { label: "Aprovado", cls: "bg-blue-50 text-blue-700 border-blue-200" };
+        return { label: "Efetivado", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
       case "PAID":
       case "CLOSED":
-        return { label: "Concluído", cls: "bg-slate-100 text-slate-700 border-slate-200" };
+        return { label: "Pago / Concluído", cls: "bg-slate-100 text-slate-700 border-slate-200" };
+      case "CANCELLED":
+        return { label: "Cancelado", cls: "bg-slate-50 text-slate-500 border-slate-200" };
       default:
         return { label: status, cls: "bg-slate-50 text-slate-600 border-slate-200" };
     }
@@ -194,7 +226,8 @@ export default function TerminationsList() {
                 <tr className="bg-slate-50/50 border-b border-slate-200">
                   <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">Colaborador</th>
                   <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">Último Dia Trabalhado</th>
-                  <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">Status TRCT</th>
+                  <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">Valor Líquido</th>
+                  <th className="px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">Status</th>
                   <th className="px-6 py-4 text-right text-xs font-semibold text-slate-500 uppercase tracking-wider">Ações</th>
                 </tr>
               </thead>
@@ -221,6 +254,13 @@ export default function TerminationsList() {
                         </span>
                       </td>
                       <td className="px-6 py-4">
+                        <span className="font-mono text-sm text-slate-700 font-medium tabular-nums">
+                          {new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(
+                            Number(term.calculated_trct?.totais?.liquido ?? term.net_amount ?? 0)
+                          )}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4">
                         {(() => {
                           const badge = getStatusBadge(term.status);
                           return (
@@ -232,6 +272,16 @@ export default function TerminationsList() {
                       </td>
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          {(term.status === "DRAFT" || term.status === "CALCULATED" || term.status === "SIMULATED") && (
+                            <button
+                              type="button"
+                              onClick={() => handleApprove(term)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-emerald-700 bg-emerald-50 rounded-lg hover:bg-emerald-100 transition-colors cursor-pointer whitespace-nowrap"
+                              title="Efetivar Desligamento"
+                            >
+                              <CheckCircle2 size={15} /> Efetivar
+                            </button>
+                          )}
                           {term.status !== "PAID" && term.status !== "CLOSED" && (
                             <button
                               type="button"
@@ -250,7 +300,7 @@ export default function TerminationsList() {
                           >
                             <FileText size={15} /> TRCT
                           </button>
-                          {term.status !== "PAID" && term.status !== "CLOSED" && (
+                          {(term.status === "DRAFT" || term.status === "CALCULATED" || term.status === "SIMULATED") && (
                             <button
                               type="button"
                               onClick={() => handleDelete(term)}
