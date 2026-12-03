@@ -29,6 +29,7 @@ export default function ContractTab({ workerId, contracts, onSaved, workerData }
     contract_type_id: "",
     cost_center_id: "",
     admission_date: "",
+    termination_date: "",
     base_salary: "",
     status: "ACTIVE",
     pis_pasep: "",
@@ -54,8 +55,9 @@ export default function ContractTab({ workerId, contracts, onSaved, workerData }
         contract_type_id: contract.contract_type_id || "",
         cost_center_id: contract.cost_center_id || "",
         admission_date: contract.admission_date || "",
+        termination_date: contract.termination_date ? String(contract.termination_date).slice(0, 10) : "",
         base_salary: contract.base_salary ? String(contract.base_salary) : "",
-        status: contract.status || "ACTIVE",
+        status: contract.status === "INACTIVE" ? "TERMINATED" : (contract.status || "ACTIVE"),
         receives_advance: contract.receives_advance ?? true,
         allow_cumulative_hazard_allowances: Boolean(contract.allow_cumulative_hazard_allowances),
         overtime_regime: contract.overtime_regime || "TIME_BANK"
@@ -134,8 +136,9 @@ export default function ContractTab({ workerId, contracts, onSaved, workerData }
         contract_type_id: formData.contract_type_id || null,
         cost_center_id: formData.cost_center_id || null,
         admission_date: formData.admission_date,
+        termination_date: formData.termination_date || null,
         base_salary: Number(formData.base_salary),
-        status: formData.status,
+        status: formData.status === "INACTIVE" ? "TERMINATED" : formData.status,
         receives_advance: formData.receives_advance,
         allow_cumulative_hazard_allowances: formData.allow_cumulative_hazard_allowances,
         overtime_regime: formData.overtime_regime || "TIME_BANK"
@@ -286,9 +289,24 @@ export default function ContractTab({ workerId, contracts, onSaved, workerData }
             >
               <option value="ACTIVE">Ativo (Trabalhando)</option>
               <option value="VACATION">Férias</option>
-              <option value="SUSPENDED">Afastado/Suspenso</option>
-              <option value="INACTIVE">Inativo (Desligado)</option>
+              <option value="LEAVE">Afastado</option>
+              <option value="SUSPENDED">Suspenso</option>
+              <option value="TERMINATED">Desligado</option>
             </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium text-slate-700">
+              Data de Desligamento
+              {formData.status === "TERMINATED" && <span className="text-red-500 ml-1">*</span>}
+            </label>
+            <input
+              type="date"
+              required={formData.status === "TERMINATED"}
+              className="input"
+              value={formData.termination_date}
+              onChange={(e) => setFormData({ ...formData, termination_date: e.target.value })}
+            />
           </div>
 
           <div className="space-y-1.5 md:col-span-2">
