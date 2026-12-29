@@ -608,12 +608,15 @@ export const accountingRoutes: FastifyPluginAsync = async (app) => {
           ),
           client.query(
             `SELECT ps.contract_id, ps.worker_id, c.cost_center_id, c.base_salary,
-                    COALESCE(c.calculation_regime, 'CLT') AS calculation_regime,
+                    COALESCE(c.calculation_regime, ct.calculation_regime, 'CLT') AS calculation_regime,
                     COALESCE(c.special_retirement_exposure_code, '01') AS special_retirement_exposure_code,
+                    COALESCE(ct.has_vacation, (c.incidences->>'has_vacation')::boolean, true) AS has_vacation,
+                    COALESCE(ct.has_13th, (c.incidences->>'has_13th')::boolean, true) AS has_13th,
                     w.is_apprentice, w.full_name AS employee_name
              FROM public.payslips ps
              JOIN public.contracts c ON c.id = ps.contract_id
              JOIN public.workers w ON w.id = ps.worker_id
+             LEFT JOIN public.contract_types ct ON ct.id = c.contract_type_id
              WHERE ps.payroll_period_id = $1::uuid
              ORDER BY w.full_name ASC;`,
             [periodId]
@@ -670,6 +673,8 @@ export const accountingRoutes: FastifyPluginAsync = async (app) => {
         const ledgerRows: any[] = [];
         for (const s of slipRes.rows) {
           for (const provType of ['VACATION', 'THIRTEENTH'] as const) {
+            if (provType === 'VACATION' && s.has_vacation === false) continue;
+            if (provType === 'THIRTEENTH' && s.has_13th === false) continue;
             const prev = prevMap.get(`${s.contract_id}:${provType}`);
             const settlementsPaid =
               provType === 'VACATION'

@@ -12,7 +12,7 @@ import { env } from '../../config/env.js';
 import { withTenantContext } from '../../shared/db/context.js';
 import { dbPool } from '../../shared/db/pool.js';
 import { StorageService } from '../../shared/storage/StorageService.js';
-import { authenticate, requirePermission } from '../auth/authMiddleware.js';
+import { authenticate, requirePermission, requireAnyPermission } from '../auth/authMiddleware.js';
 
 const mobilePunchSchema = z.object({
   workerId: z.string().uuid(),
@@ -84,6 +84,56 @@ const integratePayrollSchema = z.object({
   month: z.number().int().min(1).max(12),
   contractId: z.string().uuid().optional(),
 });
+
+const justificationCategoryEnum = z.enum(['MANUAL_PUNCH', 'ABONO', 'BOTH']);
+const justificationAbonoModeEnum = z.enum(['FULL_DAY', 'PARTIAL', 'JUSTIFICATION_ONLY']);
+
+const listJustificationsQuerySchema = z.object({
+  companyId: z.string().uuid('Empresa inválida.').optional(),
+  category: z.enum(['MANUAL_PUNCH', 'ABONO', 'BOTH', 'ALL']).optional().default('ALL'),
+  includeInactive: z.enum(['true', 'false']).optional().default('false'),
+});
+
+const createJustificationSchema = z.object({
+  company_id: z.string().uuid('Empresa inválida.').nullable().optional().default(null),
+  code: z
+    .string()
+    .trim()
+    .max(20, 'Código deve ter no máximo 20 caracteres.')
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v.toUpperCase() : null)),
+  name: z
+    .string()
+    .trim()
+    .min(2, 'O nome da justificativa deve ter ao menos 2 caracteres.')
+    .max(140, 'O nome deve ter no máximo 140 caracteres.'),
+  description: z
+    .string()
+    .trim()
+    .max(1000, 'A descrição padrão deve ter no máximo 1000 caracteres.')
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  category: justificationCategoryEnum.default('BOTH'),
+  legal_basis: z
+    .string()
+    .trim()
+    .max(180, 'Base legal deve ter no máximo 180 caracteres.')
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  abono_mode: justificationAbonoModeEnum.default('FULL_DAY'),
+  requires_notes: z.boolean().optional().default(true),
+  requires_attachment: z.boolean().optional().default(false),
+  is_active: z.boolean().optional().default(true),
+  sort_order: z.number().int().min(0).max(9999).optional().default(100),
+});
+
+const updateJustificationSchema = createJustificationSchema.partial().refine(
+  (data) => Object.keys(data).length > 0,
+  { message: 'Informe ao menos um campo para atualização.' }
+);
 
 function normalizePunchType(raw: string): 'ENTRY' | 'INTERVAL_START' | 'INTERVAL_END' | 'EXIT' {
   switch (raw) {
@@ -193,12 +243,14 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
       let wRows: any[];
       if (targetWorkerId) {
         ({ rows: wRows } = await client.query(
-          `SELECT id, user_id, full_name FROM public.workers WHERE id = $1::uuid AND tenant_id = $2::uuid LIMIT 1;`,
+          `SELECT id, user_id, full_name, COALESCE(requires_time_punch, TRUE) AS requires_time_punch
+           FROM public.workers WHERE id = $1::uuid AND tenant_id = $2::uuid LIMIT 1;`,
           [targetWorkerId, tenantId]
         ));
       } else {
         ({ rows: wRows } = await client.query(
-          `SELECT id, user_id, full_name FROM public.workers WHERE user_id = $1::uuid AND tenant_id = $2::uuid LIMIT 1;`,
+          `SELECT id, user_id, full_name, COALESCE(requires_time_punch, TRUE) AS requires_time_punch
+           FROM public.workers WHERE user_id = $1::uuid AND tenant_id = $2::uuid LIMIT 1;`,
           [userId, tenantId]
         ));
       }
@@ -213,6 +265,14 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
           403,
           'FORBIDDEN_PUNCH_OWNERSHIP',
           'Acesso negado: Não é permitido registrar ponto para outro colaborador.'
+        );
+      }
+
+      if (worker.requires_time_punch === false) {
+        throw new PunchDomainError(
+          403,
+          'WORKER_TIME_PUNCH_DISABLED',
+          'Este colaborador está dispensado da marcação de ponto eletrônico no cadastro.'
         );
       }
 
@@ -249,6 +309,22 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
         );
       }
       const contract = cRows[0];
+
+      // 3.1 Bloqueio server-side por empresa: módulo de ponto pelo portal habilitado
+      const { rows: compRows } = await client.query(
+        `SELECT COALESCE(allow_portal_time_punch, TRUE) AS allow_portal_time_punch
+         FROM public.companies
+         WHERE id = $1::uuid AND tenant_id = $2::uuid
+         LIMIT 1;`,
+        [contract.company_id, tenantId]
+      );
+      if (compRows.length > 0 && compRows[0].allow_portal_time_punch === false) {
+        throw new PunchDomainError(
+          403,
+          'PORTAL_TIME_PUNCH_DISABLED',
+          'A marcação de ponto eletrônico pelo portal está desabilitada para esta empresa.'
+        );
+      }
 
       // 4. Valida consentimento LGPD ativo caso haja captura de selfie
       if (parsedSelfieBuffer) {
@@ -1051,6 +1127,22 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
         request.log.warn(err, '[MOBILE_PUNCH] Erro no registro de ponto mobile');
         const message = err.message || 'Erro ao registrar ponto.';
 
+        if (message.includes('dispensado') || message.includes('WORKER_TIME_PUNCH_DISABLED')) {
+          return reply.status(403).send({
+            success: false,
+            code: 'WORKER_TIME_PUNCH_DISABLED',
+            error: 'Este colaborador está dispensado da marcação de ponto eletrônico no cadastro.',
+          });
+        }
+
+        if (message.includes('desabilitada') || message.includes('PORTAL_TIME_PUNCH_DISABLED')) {
+          return reply.status(403).send({
+            success: false,
+            code: 'PORTAL_TIME_PUNCH_DISABLED',
+            error: 'A marcação de ponto eletrônico pelo portal está desabilitada para esta empresa.',
+          });
+        }
+
         if (message.includes('Acesso negado') || message.includes('outro colaborador')) {
           return reply.status(403).send({
             success: false,
@@ -1228,4 +1320,388 @@ export const timeTrackingRoutes: FastifyPluginAsync = async (app) => {
       });
     }
   });
+
+  // =========================================================================
+  // JUSTIFICATIVAS PARAMETRIZÁVEIS DE PONTO POR EMPRESA (V15)
+  // =========================================================================
+  async function assertCompanyScope(
+    client: any,
+    tenantId: string,
+    userId: string,
+    fallbackRole: string | undefined,
+    companyId: string | null,
+    requireWriteGlobal: boolean
+  ) {
+    const tuRes = await client.query(
+      `SELECT role, COALESCE(scope_mode, 'ALL') AS scope_mode
+       FROM public.tenant_users
+       WHERE user_id = $1::uuid AND tenant_id = $2::uuid AND is_active = TRUE
+       LIMIT 1;`,
+      [userId, tenantId]
+    );
+    const effectiveRole = String(tuRes.rows[0]?.role || fallbackRole || '').toLowerCase();
+    const scopeMode = String(tuRes.rows[0]?.scope_mode || 'ALL').toUpperCase();
+    const isGlobalActor = effectiveRole === 'system_admin' || scopeMode === 'ALL';
+
+    if (requireWriteGlobal && effectiveRole === 'company_owner') {
+      throw new PunchDomainError(
+        403,
+        'READ_ONLY_ROLE',
+        'Perfil exclusivo de visualização não possui permissão para alterar justificativas de ponto.'
+      );
+    }
+
+    if (companyId === null) {
+      if (requireWriteGlobal && !isGlobalActor) {
+        throw new PunchDomainError(
+          403,
+          'RESTRICTED_SCOPE_GLOBAL_DENIED',
+          'Usuários com escopo restrito devem selecionar uma empresa específica para cadastrar ou alterar justificativas.'
+        );
+      }
+      return { isGlobalActor, effectiveRole };
+    }
+
+    const accessRes = await client.query(
+      `SELECT c.id
+       FROM public.companies c
+       WHERE c.id = $1::uuid
+         AND c.tenant_id = $2::uuid
+         AND c.deleted_at IS NULL
+         AND public.can_access_company($2::uuid, c.id);`,
+      [companyId, tenantId]
+    );
+    if (accessRes.rows.length === 0) {
+      throw new PunchDomainError(
+        403,
+        'COMPANY_ACCESS_DENIED',
+        'Você não possui permissão para gerenciar justificativas desta empresa.'
+      );
+    }
+
+    return { isGlobalActor, effectiveRole };
+  }
+
+  // GET /api/v1/time-tracking/justifications
+  app.get(
+    '/justifications',
+    { preHandler: [authenticate, requireAnyPermission(['view_time_tracking', 'manage_time_tracking', 'manage_settings'])] },
+    async (request, reply) => {
+      const tenantId = request.user?.tenant_id;
+      if (!tenantId || !request.withContext) {
+        return reply.status(400).send({ success: false, error: 'Contexto de organização obrigatório.' });
+      }
+
+      const rawQuery = (request.query as Record<string, any>) || {};
+      const parsed = listJustificationsQuerySchema.safeParse({
+        companyId: rawQuery.companyId ? String(rawQuery.companyId) : undefined,
+        category: rawQuery.category ? String(rawQuery.category).toUpperCase() : 'ALL',
+        includeInactive: rawQuery.includeInactive === 'true' ? 'true' : 'false',
+      });
+
+      if (!parsed.success) {
+        return reply.status(400).send({
+          success: false,
+          error: parsed.error.issues[0]?.message || 'Parâmetros de consulta inválidos.',
+        });
+      }
+
+      const { companyId, category, includeInactive } = parsed.data;
+
+      try {
+        const rows = await request.withContext(async (client) => {
+          if (companyId) {
+            await assertCompanyScope(client, tenantId, request.user!.sub, request.user?.role, companyId, false);
+          }
+
+          const params: any[] = [tenantId];
+          const whereClauses: string[] = ['tj.tenant_id = $1::uuid', 'tj.deleted_at IS NULL'];
+
+          if (includeInactive !== 'true') {
+            whereClauses.push('tj.is_active = TRUE');
+          }
+
+          if (companyId) {
+            params.push(companyId);
+            whereClauses.push(`(tj.company_id = $${params.length}::uuid OR tj.company_id IS NULL)`);
+          }
+
+          if (category !== 'ALL') {
+            if (category === 'BOTH') {
+              whereClauses.push(`tj.category = 'BOTH'`);
+            } else {
+              params.push(category);
+              whereClauses.push(`tj.category IN ($${params.length}::text, 'BOTH')`);
+            }
+          }
+
+          const { rows: dataRows } = await client.query(
+            `SELECT
+               tj.id,
+               tj.tenant_id,
+               tj.company_id,
+               c.trade_name AS company_trade_name,
+               c.corporate_name AS company_name,
+               tj.code,
+               tj.name,
+               tj.description,
+               tj.category,
+               tj.legal_basis,
+               tj.abono_mode,
+               tj.requires_notes,
+               tj.requires_attachment,
+               tj.is_active,
+               tj.sort_order,
+               tj.created_at,
+               tj.updated_at
+             FROM public.time_justifications tj
+             LEFT JOIN public.companies c ON c.id = tj.company_id
+             WHERE ${whereClauses.join(' AND ')}
+             ORDER BY (tj.company_id IS NULL) ASC, tj.sort_order ASC, tj.name ASC;`,
+            params
+          );
+          return dataRows;
+        });
+
+        return reply.send({ success: true, data: rows });
+      } catch (err: any) {
+        if (err instanceof PunchDomainError) {
+          return reply.status(err.statusCode).send({ success: false, code: err.code, error: err.message });
+        }
+        request.log.error(err, '[JUSTIFICATIONS] Erro ao listar justificativas');
+        return reply.status(500).send({ success: false, error: 'Erro ao listar justificativas de ponto.' });
+      }
+    }
+  );
+
+  // POST /api/v1/time-tracking/justifications
+  app.post(
+    '/justifications',
+    { preHandler: [authenticate, requireAnyPermission(['manage_time_tracking', 'manage_settings'])] },
+    async (request, reply) => {
+      const tenantId = request.user?.tenant_id;
+      if (!tenantId || !request.withContext) {
+        return reply.status(400).send({ success: false, error: 'Contexto de organização obrigatório.' });
+      }
+
+      const parsed = createJustificationSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          success: false,
+          error: parsed.error.issues[0]?.message || 'Dados inválidos para cadastro da justificativa.',
+          details: parsed.error.format(),
+        });
+      }
+
+      const payload = parsed.data;
+
+      try {
+        const created = await request.withContext(async (client) => {
+          await assertCompanyScope(client, tenantId, request.user!.sub, request.user?.role, payload.company_id, true);
+
+          const { rows } = await client.query(
+            `INSERT INTO public.time_justifications (
+               tenant_id, company_id, code, name, description, category,
+               legal_basis, abono_mode, requires_notes, requires_attachment,
+               is_active, sort_order, created_by
+             )
+             VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid)
+             RETURNING *;`,
+            [
+              tenantId,
+              payload.company_id,
+              payload.code,
+              payload.name,
+              payload.description,
+              payload.category,
+              payload.legal_basis,
+              payload.abono_mode,
+              payload.requires_notes,
+              payload.requires_attachment,
+              payload.is_active,
+              payload.sort_order,
+              request.user!.sub,
+            ]
+          );
+          return rows[0];
+        });
+
+        return reply.status(201).send({
+          success: true,
+          message: 'Justificativa cadastrada com sucesso.',
+          data: created,
+        });
+      } catch (err: any) {
+        if (err instanceof PunchDomainError) {
+          return reply.status(err.statusCode).send({ success: false, code: err.code, error: err.message });
+        }
+        if (err?.code === '23505') {
+          return reply.status(409).send({
+            success: false,
+            code: 'DUPLICATE_JUSTIFICATION',
+            error: 'Já existe uma justificativa ativa com este nome neste escopo.',
+          });
+        }
+        request.log.error(err, '[JUSTIFICATIONS] Erro ao criar justificativa');
+        return reply.status(500).send({ success: false, error: 'Não foi possível cadastrar a justificativa.' });
+      }
+    }
+  );
+
+  // PATCH /api/v1/time-tracking/justifications/:id
+  app.patch(
+    '/justifications/:id',
+    { preHandler: [authenticate, requireAnyPermission(['manage_time_tracking', 'manage_settings'])] },
+    async (request, reply) => {
+      const tenantId = request.user?.tenant_id;
+      const { id } = request.params as { id: string };
+      if (!tenantId || !request.withContext) {
+        return reply.status(400).send({ success: false, error: 'Contexto de organização obrigatório.' });
+      }
+      if (!z.string().uuid().safeParse(id).success) {
+        return reply.status(400).send({ success: false, error: 'Identificador de justificativa inválido.' });
+      }
+
+      const parsed = updateJustificationSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          success: false,
+          error: parsed.error.issues[0]?.message || 'Dados inválidos para atualização.',
+          details: parsed.error.format(),
+        });
+      }
+
+      const payload = parsed.data;
+
+      try {
+        const updated = await request.withContext(async (client) => {
+          const existingRes = await client.query(
+            `SELECT id, company_id
+             FROM public.time_justifications
+             WHERE id = $1::uuid AND tenant_id = $2::uuid AND deleted_at IS NULL
+             LIMIT 1;`,
+            [id, tenantId]
+          );
+          if (existingRes.rows.length === 0) {
+            throw new PunchDomainError(404, 'NOT_FOUND', 'Justificativa não encontrada.');
+          }
+
+          const existingCompanyId: string | null = existingRes.rows[0].company_id || null;
+          await assertCompanyScope(client, tenantId, request.user!.sub, request.user?.role, existingCompanyId, true);
+
+          if (payload.company_id !== undefined && payload.company_id !== existingCompanyId) {
+            await assertCompanyScope(client, tenantId, request.user!.sub, request.user?.role, payload.company_id, true);
+          }
+
+          const allowedCols = [
+            'company_id',
+            'code',
+            'name',
+            'description',
+            'category',
+            'legal_basis',
+            'abono_mode',
+            'requires_notes',
+            'requires_attachment',
+            'is_active',
+            'sort_order',
+          ] as const;
+
+          const setClauses: string[] = [];
+          const values: any[] = [];
+          for (const col of allowedCols) {
+            if (payload[col] !== undefined) {
+              values.push(payload[col]);
+              setClauses.push(`"${col}" = $${values.length}`);
+            }
+          }
+          setClauses.push('updated_at = NOW()');
+          values.push(id, tenantId);
+
+          const { rows } = await client.query(
+            `UPDATE public.time_justifications
+             SET ${setClauses.join(', ')}
+             WHERE id = $${values.length - 1}::uuid AND tenant_id = $${values.length}::uuid
+             RETURNING *;`,
+            values
+          );
+          return rows[0];
+        });
+
+        return reply.send({
+          success: true,
+          message: 'Justificativa atualizada com sucesso.',
+          data: updated,
+        });
+      } catch (err: any) {
+        if (err instanceof PunchDomainError) {
+          return reply.status(err.statusCode).send({ success: false, code: err.code, error: err.message });
+        }
+        if (err?.code === '23505') {
+          return reply.status(409).send({
+            success: false,
+            code: 'DUPLICATE_JUSTIFICATION',
+            error: 'Já existe uma justificativa ativa com este nome neste escopo.',
+          });
+        }
+        request.log.error(err, '[JUSTIFICATIONS] Erro ao atualizar justificativa');
+        return reply.status(500).send({ success: false, error: 'Não foi possível atualizar a justificativa.' });
+      }
+    }
+  );
+
+  // DELETE /api/v1/time-tracking/justifications/:id (soft delete preservando auditoria)
+  app.delete(
+    '/justifications/:id',
+    { preHandler: [authenticate, requireAnyPermission(['manage_time_tracking', 'manage_settings'])] },
+    async (request, reply) => {
+      const tenantId = request.user?.tenant_id;
+      const { id } = request.params as { id: string };
+      if (!tenantId || !request.withContext) {
+        return reply.status(400).send({ success: false, error: 'Contexto de organização obrigatório.' });
+      }
+      if (!z.string().uuid().safeParse(id).success) {
+        return reply.status(400).send({ success: false, error: 'Identificador de justificativa inválido.' });
+      }
+
+      try {
+        await request.withContext(async (client) => {
+          const existingRes = await client.query(
+            `SELECT id, company_id
+             FROM public.time_justifications
+             WHERE id = $1::uuid AND tenant_id = $2::uuid AND deleted_at IS NULL
+             LIMIT 1;`,
+            [id, tenantId]
+          );
+          if (existingRes.rows.length === 0) {
+            throw new PunchDomainError(404, 'NOT_FOUND', 'Justificativa não encontrada.');
+          }
+
+          await assertCompanyScope(
+            client,
+            tenantId,
+            request.user!.sub,
+            request.user?.role,
+            existingRes.rows[0].company_id || null,
+            true
+          );
+
+          await client.query(
+            `UPDATE public.time_justifications
+             SET deleted_at = NOW(), is_active = FALSE, updated_at = NOW()
+             WHERE id = $1::uuid AND tenant_id = $2::uuid;`,
+            [id, tenantId]
+          );
+        });
+
+        return reply.send({ success: true, message: 'Justificativa removida com sucesso.' });
+      } catch (err: any) {
+        if (err instanceof PunchDomainError) {
+          return reply.status(err.statusCode).send({ success: false, code: err.code, error: err.message });
+        }
+        request.log.error(err, '[JUSTIFICATIONS] Erro ao remover justificativa');
+        return reply.status(500).send({ success: false, error: 'Não foi possível remover a justificativa.' });
+      }
+    }
+  );
 };

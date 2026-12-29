@@ -12,6 +12,7 @@ export const USER_ROLES = [
   'auditor',
   'employee',
   'sst_specialist',
+  'company_owner',
 ] as const;
 
 export type UserRole = (typeof USER_ROLES)[number];
@@ -31,7 +32,8 @@ export type PermissionSlug =
   | 'view_reports'
   | 'view_audit_logs'
   | 'manage_legal_parameters'
-  | 'self_service_portal';
+  | 'self_service_portal'
+  | 'view_owner_portal';
 
 export interface RoleDefinition {
   id: string;
@@ -61,6 +63,7 @@ export const ROLE_PERMISSIONS_MATRIX: Record<UserRole, readonly PermissionSlug[]
     'view_audit_logs',
     'manage_legal_parameters',
     'self_service_portal',
+    'view_owner_portal',
   ],
   tenant_admin: [
     'manage_users',
@@ -76,6 +79,7 @@ export const ROLE_PERMISSIONS_MATRIX: Record<UserRole, readonly PermissionSlug[]
     'view_reports',
     'view_audit_logs',
     'manage_legal_parameters',
+    'view_owner_portal',
   ],
   dp_analyst: [
     'manage_employees',
@@ -107,6 +111,9 @@ export const ROLE_PERMISSIONS_MATRIX: Record<UserRole, readonly PermissionSlug[]
   ],
   employee: [
     'self_service_portal',
+  ],
+  company_owner: [
+    'view_owner_portal',
   ],
 };
 

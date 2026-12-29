@@ -417,11 +417,13 @@ export class PayrollEngine {
                     !['107', '110', '111', '112', '115', '116', '117', '119', '123', '124', '125'].includes(rubric.code)))
               ) {
                 const val = this.context.getVariable(effectiveBase);
-                // Proporcionaliza o salário base se admissão/rescisão ocorreu no mês (T22: orientado a kind)
+                // Proporcionaliza o salário base se admissão/rescisão/férias/afastamento ocorreu no mês (T22: orientado a kind)
                 if (this.context.dias_trabalhados < 30) {
                   valorCalculado = (val / 30) * this.context.dias_trabalhados;
+                  quantidade = this.context.dias_trabalhados;
                 } else {
                   valorCalculado = val;
+                  if (!quantidade) quantidade = 30;
                 }
                 formulaUsada = `FIXO(${effectiveBase})`;
               } else if (rubric.manual_value || quantidade > 0) {
@@ -780,11 +782,15 @@ export class PayrollEngine {
         return solved.cashIrrfResult;
       };
 
-      // Valida Incidências Baseadas no Contrato (Pró-Labore, Estágio, CLT)
-      if (this.context.contract_incidences) {
-        if (this.context.contract_incidences.has_inss === false) this.context.base_inss = 0;
-        if (this.context.contract_incidences.has_fgts === false) this.context.base_fgts = 0;
-      }
+      // Valida Incidências Baseadas exclusivamente nas flags do Tipo de Contrato (sem hardcode de nomes)
+      const incidences = this.context.contract_incidences;
+      const hasInss = incidences ? incidences.has_inss !== false : true;
+      const hasFgts = incidences ? incidences.has_fgts !== false : true;
+      const hasIrrf = incidences ? incidences.has_irrf !== false : true;
+
+      if (!hasInss) this.context.base_inss = 0;
+      if (!hasFgts) this.context.base_fgts = 0;
+      if (!hasIrrf) this.context.base_irrf = 0;
 
       const resolveCashYearMonth = (): { cashYear: number; cashMonth: number; paymentDate: string } => {
         if (this.context.payment_date && /^\d{4}-\d{2}-\d{2}/.test(this.context.payment_date)) {
@@ -825,7 +831,7 @@ export class PayrollEngine {
 
       if (this.context.tipo_folha === 'ADVANCE') {
         const shouldWithholdAdvanceIrrf =
-          this.context.withhold_irrf_on_advance && this.context.irrf_regime === 'CASH';
+          hasIrrf && this.context.withhold_irrf_on_advance && this.context.irrf_regime === 'CASH';
         const hasAlimonyBeneficiaries = this.context.alimony_beneficiaries.length > 0;
 
         // FOLHA-02 + FOLHA-03: Adiantamento retém IRRF em Regime de Caixa (se habilitado) e/ou Pensão (se apply_on_advance=true)
@@ -886,10 +892,11 @@ export class PayrollEngine {
         }
       } else {
         // T1: Guarda base bruta de IRRF ANTES de processar o INSS
-        const baseIrrfBruta = this.context.base_irrf;
+        const baseIrrfBruta = hasIrrf ? this.context.base_irrf : 0;
 
         // FOLHA-11: Férias partidas entre dois meses — rateio de INSS/FGTS por competência, IRRF integral no caixa
         if (
+          hasInss &&
           this.context.tipo_folha === 'VACATION' &&
           this.context.vacation_inss_base_override !== undefined &&
           this.context.vacation_inss_base_override !== null &&
@@ -898,6 +905,7 @@ export class PayrollEngine {
           this.context.base_inss = round2(this.context.vacation_inss_base_override);
         }
         if (
+          hasFgts &&
           this.context.tipo_folha === 'VACATION' &&
           this.context.vacation_fgts_base_override !== undefined &&
           this.context.vacation_fgts_base_override !== null &&
@@ -912,7 +920,7 @@ export class PayrollEngine {
           this.context.calculation_regime
         );
 
-        if (isSpecialFixedInssRegime) {
+        if (isSpecialFixedInssRegime && hasInss) {
           // Lê teto real da última faixa do INSS quando disponível
           const maxBracketLimit =
             (this.context.inss_parameters || []).reduce(
@@ -940,16 +948,16 @@ export class PayrollEngine {
             generalLegalParameters: this.context.general_legal_parameters || {},
           });
 
-          this.context.base_inss = specialExact.baseInss;
+          this.context.base_inss = hasInss ? specialExact.baseInss : 0;
           this.context.base_fgts = 0;
-          baseIrrfBrutaRegime = specialExact.baseIrrfGross;
+          baseIrrfBrutaRegime = hasIrrf ? specialExact.baseIrrfGross : 0;
 
           inssResult = {
-            value: specialExact.inssEmployee,
+            value: hasInss ? specialExact.inssEmployee : 0,
             breakdown: [],
           };
 
-          if (inssResult.value > 0) {
+          if (hasInss && inssResult.value > 0) {
             this.context.total_descontos = addMoney(this.context.total_descontos, inssResult.value);
             const rubricInss = Array.from(this.context.rubricas.values()).find((r) => r.code === '901');
             if (rubricInss) {
@@ -966,7 +974,7 @@ export class PayrollEngine {
             }
           }
 
-          if (specialExact.sestSenatDeduction > 0) {
+          if (hasInss && specialExact.sestSenatDeduction > 0) {
             this.context.total_descontos = addMoney(this.context.total_descontos, specialExact.sestSenatDeduction);
             const r916 = Array.from(this.context.rubricas.values()).find((r) => r.code === '916');
             if (r916) {
@@ -999,7 +1007,7 @@ export class PayrollEngine {
               });
             }
           }
-        } else {
+        } else if (hasInss && !isSpecialFixedInssRegime) {
           const mvInssResult = MultipleEmploymentINSSCalculator.calculate({
             currentBaseInss: this.context.base_inss,
             priorSameContractBaseInss: this.context.base_inss_already_taxed,
@@ -1066,6 +1074,7 @@ export class PayrollEngine {
         const bucket = resolveIrrfTaxationBucket(this.context.tipo_folha);
         let cashRes: IrrfCashConsolidatedResult | null = null;
         if (
+          hasIrrf &&
           this.context.tipo_folha === 'THIRTEENTH_COMPLEMENTARY' &&
           this.context.prior_thirteenth_irrf_entry
         ) {
@@ -1088,26 +1097,26 @@ export class PayrollEngine {
             usedSimplified: full13Irrf.usedSimplified,
             reductionAmount: full13Irrf.reductionAmount,
           };
-        } else {
+        } else if (hasIrrf || this.context.alimony_beneficiaries.length > 0) {
           cashRes = applyAlimonyAndIrrf({
-            baseIrrfBruta: baseIrrfBrutaRegime,
+            baseIrrfBruta: hasIrrf ? baseIrrfBrutaRegime : this.context.total_proventos,
             inssValue: inssResult.value,
             bucket,
-            skipIrrfCalculation: this.context.tipo_folha === 'THIRTEENTH_1',
+            skipIrrfCalculation: !hasIrrf || this.context.tipo_folha === 'THIRTEENTH_1',
           });
         }
         const totalAlimony = this.context.total_alimony || 0;
 
-        if (irrfResult.value > 0) {
+        if (hasIrrf && irrfResult.value > 0) {
           this.context.total_descontos = addMoney(this.context.total_descontos, irrfResult.value);
         }
 
         const rubricIrrf = Array.from(this.context.rubricas.values()).find((r) => r.code === '902');
-        if (irrfResult.value > 0 && !rubricIrrf) {
+        if (hasIrrf && irrfResult.value > 0 && !rubricIrrf) {
           throw new Error('Rubrica de sistema obrigatória ausente no catálogo: [902 - IRRF Mensal]');
         }
 
-        if (rubricIrrf && (baseIrrfBrutaRegime > 0 || irrfResult.value > 0)) {
+        if (hasIrrf && rubricIrrf && (baseIrrfBrutaRegime > 0 || irrfResult.value > 0)) {
           this.context.addMemory({
             rubric_id: rubricIrrf.id,
             step_name: 'IRRF',
@@ -1120,7 +1129,7 @@ export class PayrollEngine {
           });
         }
 
-        if (this.context.irrf_regime === 'CASH' && this.context.tipo_folha !== 'THIRTEENTH_1') {
+        if (hasIrrf && this.context.irrf_regime === 'CASH' && this.context.tipo_folha !== 'THIRTEENTH_1') {
           const { cashYear, cashMonth, paymentDate } = resolveCashYearMonth();
           const depDed = round2(
             dependentes * Number(this.context.general_legal_parameters?.dependent_deduction || 0)
@@ -1139,32 +1148,34 @@ export class PayrollEngine {
           };
         }
 
-        // FGTS (T19 + BUG-03 + FOLHA-15: zero FGTS em Pró-Labore/RPA/Estágio)
-        effectiveFgtsBase = isSpecialFixedInssRegime
+        // FGTS (T19 + BUG-03 + FOLHA-15: zero FGTS em Pró-Labore/RPA/Estágio ou has_fgts=false)
+        effectiveFgtsBase = !hasFgts || isSpecialFixedInssRegime
           ? 0
           : Math.max(0, subtractMoney(this.context.base_fgts, this.context.fgts_base_already_taxed));
-        fgtsResult = FGTSCalculator.calculate(
-          effectiveFgtsBase,
-          this.context.is_apprentice,
-          this.context.general_legal_parameters?.fgts_standard_aliquot,
-          this.context.general_legal_parameters?.fgts_apprentice_aliquot
-        );
-        if (fgtsResult.value > 0) {
-          const rubricFgts = Array.from(this.context.rubricas.values()).find((r) => r.code === '903');
-          if (!rubricFgts) {
-            throw new Error('Rubrica de sistema obrigatória ausente no catálogo: [903 - FGTS Mensal]');
-          }
+        if (hasFgts && effectiveFgtsBase > 0) {
+          fgtsResult = FGTSCalculator.calculate(
+            effectiveFgtsBase,
+            this.context.is_apprentice,
+            this.context.general_legal_parameters?.fgts_standard_aliquot,
+            this.context.general_legal_parameters?.fgts_apprentice_aliquot
+          );
+          if (fgtsResult.value > 0) {
+            const rubricFgts = Array.from(this.context.rubricas.values()).find((r) => r.code === '903');
+            if (!rubricFgts) {
+              throw new Error('Rubrica de sistema obrigatória ausente no catálogo: [903 - FGTS Mensal]');
+            }
 
-          this.context.addMemory({
-            rubric_id: rubricFgts.id,
-            step_name: 'FGTS',
-            base_value: effectiveFgtsBase,
-            quantity_used: 1,
-            percentage_used: fgtsResult.rate,
-            parsed_formula: `${effectiveFgtsBase} * ${(fgtsResult.rate / 100).toFixed(2)}${this.context.fgts_base_already_taxed > 0 ? ` (Diferencial 13º: Bruto ${this.context.base_fgts} - 1ª Parc ${this.context.fgts_base_already_taxed})` : ''}${this.context.is_apprentice ? ' [MENOR APRENDIZ]' : ''}`,
-            result_value: fgtsResult.value,
-            origin: 'AUTOMATICA',
-          });
+            this.context.addMemory({
+              rubric_id: rubricFgts.id,
+              step_name: 'FGTS',
+              base_value: effectiveFgtsBase,
+              quantity_used: 1,
+              percentage_used: fgtsResult.rate,
+              parsed_formula: `${effectiveFgtsBase} * ${(fgtsResult.rate / 100).toFixed(2)}${this.context.fgts_base_already_taxed > 0 ? ` (Diferencial 13º: Bruto ${this.context.base_fgts} - 1ª Parc ${this.context.fgts_base_already_taxed})` : ''}${this.context.is_apprentice ? ' [MENOR APRENDIZ]' : ''}`,
+              result_value: fgtsResult.value,
+              origin: 'AUTOMATICA',
+            });
+          }
         }
       }
 

@@ -489,11 +489,29 @@ export class AfdImportService {
       // 8. Persistência em lotes (Batch Insert):
       // Tenta primeiro via RPC import_afd_punch_records (atômica e ultra rápida com SECURITY DEFINER)
       // Caso a RPC não esteja instalada no banco, executa fallback transparente para insert direto
-      const BATCH_SIZE = 500;
+      const BATCH_SIZE = 1500;
       let maxNsr = 0;
       let rpcAvailable = true;
       let persistedInserted = 0;
       let persistedSkipped = 0;
+
+      const isRateLimitErr = (err: any) =>
+        err?.status === 429 || String(err?.message || '').toLowerCase().includes('rate limit');
+
+      const waitRetryDelay = async (err: any) => {
+        const match = String(err?.message || '').match(/(\d+)\s*second/i);
+        const seconds = match ? Math.min(30, Math.max(2, Number(match[1]) + 1)) : 5;
+        await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+      };
+
+      const isMissingRpcErr = (err: any) => {
+        const msg = String(err?.message || '').toLowerCase();
+        return (
+          err?.status === 404 ||
+          err?.code === 'RPC_NOT_ALLOWED' ||
+          (msg.includes('function') && msg.includes('does not exist'))
+        );
+      };
 
       for (let i = 0; i < importResult.recordsToInsert.length; i += BATCH_SIZE) {
         const batch = importResult.recordsToInsert.slice(i, i + BATCH_SIZE).map((r) => {
@@ -515,33 +533,55 @@ export class AfdImportService {
           };
         });
 
-        if (rpcAvailable && typeof supabase.rpc === 'function') {
-          const { data: rpcRes, error: rpcErr } = await supabase.rpc('import_afd_punch_records', {
-            p_tenant_id: tenant_id,
-            p_company_id: company_id || null,
-            p_device_id: deviceId || null,
-            p_punches: batch
-          });
+        let batchSaved = false;
+        for (let attempt = 0; attempt < 4 && !batchSaved; attempt++) {
+          if (rpcAvailable && typeof supabase.rpc === 'function') {
+            const { data: rpcRes, error: rpcErr } = await supabase.rpc('import_afd_punch_records', {
+              p_tenant_id: tenant_id,
+              p_company_id: company_id || null,
+              p_device_id: deviceId || null,
+              p_punches: batch
+            });
 
-          if (!rpcErr) {
-            persistedInserted += Number(rpcRes?.inserted_count ?? batch.length);
-            persistedSkipped += Number(rpcRes?.skipped_count ?? 0);
+            if (!rpcErr) {
+              persistedInserted += Number(rpcRes?.inserted_count ?? batch.length);
+              persistedSkipped += Number(rpcRes?.skipped_count ?? 0);
+              batchSaved = true;
+              break;
+            }
+
+            if (isRateLimitErr(rpcErr) && attempt < 3) {
+              await waitRetryDelay(rpcErr);
+              continue;
+            }
+
+            if (!isMissingRpcErr(rpcErr)) {
+              console.error('Erro na RPC import_afd_punch_records:', rpcErr);
+              throw new Error(`Falha ao gravar batidas no banco de dados: ${rpcErr.message}`);
+            }
+
+            // Fallback apenas se a RPC realmente não estiver instalada no banco
+            rpcAvailable = false;
+          }
+
+          const { error: insertErr } = await supabase
+            .from('time_punch_records')
+            .insert(batch);
+
+          if (!insertErr) {
+            persistedInserted += batch.length;
+            batchSaved = true;
+            break;
+          }
+
+          if (isRateLimitErr(insertErr) && attempt < 3) {
+            await waitRetryDelay(insertErr);
             continue;
           }
 
-          // Fallback apenas se a RPC ainda não estiver disponível
-          rpcAvailable = false;
-        }
-
-        const { error: insertErr } = await supabase
-          .from('time_punch_records')
-          .insert(batch);
-
-        if (insertErr) {
           console.error('Erro ao persistir lote de batidas AFD:', insertErr);
           throw new Error(`Falha ao gravar batidas no banco de dados: ${insertErr.message}`);
         }
-        persistedInserted += batch.length;
       }
 
       const finalImportedCount = importResult.recordsToInsert.length > 0 ? persistedInserted : 0;

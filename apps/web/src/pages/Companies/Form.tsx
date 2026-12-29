@@ -1,13 +1,15 @@
 import { useState, useEffect } from "react";
-import { ArrowLeft, Save, Building2 } from "lucide-react";
+import { ArrowLeft, Save, Building2, Clock } from "lucide-react";
 import { useParams, useNavigate } from "react-router-dom";
 import { supabase } from "../../lib/apiClient";
 import { useAuth } from "../../contexts/AuthContext";
+import { useCompany } from "../../contexts/CompanyContext";
 
 export default function CompanyForm() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { refreshCompanies } = useCompany();
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(!!id);
   const [errorMsg, setErrorMsg] = useState("");
@@ -20,6 +22,7 @@ export default function CompanyForm() {
     primary_cnae: "",
     legal_nature: "",
     status: "ACTIVE",
+    allow_portal_time_punch: true,
     salary_payment_rule: "FIFTH_BUSINESS_DAY" as "FIFTH_BUSINESS_DAY" | "LAST_DAY_OF_MONTH",
     withhold_irrf_on_advance: false,
     is_cprb_exempted: false,
@@ -57,6 +60,7 @@ export default function CompanyForm() {
           primary_cnae: data.primary_cnae || "",
           legal_nature: data.legal_nature || "",
           status: data.status || "ACTIVE",
+          allow_portal_time_punch: data.allow_portal_time_punch !== false,
           salary_payment_rule:
             data.labor_config?.salary_payment_rule === "LAST_DAY_OF_MONTH"
               ? "LAST_DAY_OF_MONTH"
@@ -120,6 +124,7 @@ export default function CompanyForm() {
         primary_cnae: formData.primary_cnae,
         legal_nature: formData.legal_nature,
         status: formData.status,
+        allow_portal_time_punch: formData.allow_portal_time_punch,
         cprb_gross_revenue_total: formData.cprb_gross_revenue_total
           ? Number(formData.cprb_gross_revenue_total)
           : 0,
@@ -146,6 +151,7 @@ export default function CompanyForm() {
         if (error) throw error;
       }
 
+      await refreshCompanies();
       navigate("/empresas");
     } catch (error: any) {
       console.error("Erro ao salvar empresa:", error);
@@ -313,6 +319,54 @@ export default function CompanyForm() {
                   <option value="SUSPENDED">Suspenso</option>
                 </select>
               </div>
+            </div>
+
+            <div className="flex items-center gap-3 border-b border-slate-100 pb-4 mb-6 mt-8">
+              <div className="w-9 h-9 rounded-lg bg-indigo-50 flex items-center justify-center text-indigo-600 border border-indigo-100">
+                <Clock size={18} />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-slate-800">
+                  Módulos & Portal do Colaborador
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Configure os recursos habilitados para os colaboradores desta empresa no Portal Web / App Mobile.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-slate-900">
+                  Permitir marcação de ponto eletrônico pelo Portal do Colaborador
+                </p>
+                <p className="text-xs text-slate-500">
+                  Quando desativado, o relógio de ponto é removido do Portal do Colaborador e as batidas via portal/mobile são bloqueadas no servidor para todos os colaboradores desta empresa (permanecem apenas marcações via relógio físico/AFD).
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-3 cursor-pointer shrink-0 select-none">
+                <input
+                  type="checkbox"
+                  className="sr-only peer"
+                  checked={formData.allow_portal_time_punch}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      allow_portal_time_punch: e.target.checked,
+                    })
+                  }
+                />
+                <div className="relative w-12 h-6 bg-slate-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500/30 rounded-full peer peer-checked:after:translate-x-6 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500" />
+                <span
+                  className={`text-xs font-bold px-2.5 py-1 rounded-full border ${
+                    formData.allow_portal_time_punch
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-rose-50 text-rose-700 border-rose-200"
+                  }`}
+                >
+                  {formData.allow_portal_time_punch ? "Habilitado" : "Bloqueado"}
+                </span>
+              </label>
             </div>
 
             <div className="flex items-center gap-3 border-b border-slate-100 pb-4 mb-6 mt-8">

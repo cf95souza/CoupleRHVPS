@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   Search,
   PenTool,
@@ -417,8 +418,8 @@ export default function SignaturesVault() {
       </div>
 
       {/* Modal: Detalhes do Documento e Trilha Forense */}
-      {selectedDoc && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+      {selectedDoc && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
           <div className="bg-white rounded-3xl w-full max-w-xl shadow-2xl border border-slate-100 overflow-hidden animate-slide-up flex flex-col max-h-[90vh]">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
               <div className="flex items-center gap-3">
@@ -476,7 +477,7 @@ export default function SignaturesVault() {
               </div>
 
               {/* Ações de Lembrete */}
-              {selectedDoc.status === 'PENDING_SIGNATURE' && (
+              {(selectedDoc.status === 'PENDING_SIGNATURE' || selectedDoc.status === 'PENDING') && (
                 <div className="pt-2 border-t border-slate-100 flex gap-2">
                   <button
                     onClick={() => handleSendReminder(selectedDoc, 'WHATSAPP')}
@@ -496,7 +497,8 @@ export default function SignaturesVault() {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

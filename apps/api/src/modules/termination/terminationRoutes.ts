@@ -112,12 +112,23 @@ async function buildTerminationInputFromDb(
 
   const { rows: contractRows } = await client.query(
     `SELECT c.id, c.company_id, c.base_salary, c.admission_date, c.termination_date, c.worker_id,
-            c.regime, c.incidences, c.monthly_hours, c.collective_agreement_id, c.union_id,
+            c.regime, c.monthly_hours, c.collective_agreement_id, c.union_id,
+            CASE WHEN ct.id IS NOT NULL THEN
+              COALESCE(c.incidences, '{}'::jsonb) || jsonb_build_object(
+                'has_inss', ct.has_inss,
+                'has_fgts', ct.has_fgts,
+                'has_irrf', ct.has_irrf,
+                'has_13th', ct.has_13th,
+                'has_vacation', ct.has_vacation
+              )
+            ELSE c.incidences
+            END AS incidences,
             w.full_name AS worker_name, w.cpf AS worker_cpf, w.is_apprentice,
             u.base_month AS union_base_month,
             ca.average_window_mode, ca.average_calculation_months, ca.overtime_percentage_tier1
      FROM public.contracts c
      JOIN public.workers w ON w.id = c.worker_id
+     LEFT JOIN public.contract_types ct ON ct.id = c.contract_type_id
      LEFT JOIN public.unions u ON u.id = c.union_id
      LEFT JOIN public.collective_agreements ca ON ca.id = c.collective_agreement_id
      WHERE c.id = $1::uuid AND ${statusFilter} AND c.deleted_at IS NULL;`,
@@ -317,6 +328,10 @@ async function buildTerminationInputFromDb(
     dependents: normalizedDeps,
     employeeRegime: contract.regime,
     hasInssIncidence: contract.incidences?.has_inss !== false,
+    hasFgtsIncidence: contract.incidences?.has_fgts !== false,
+    hasIrrfIncidence: contract.incidences?.has_irrf !== false,
+    has13thRight: contract.incidences?.has_13th !== false,
+    hasVacationRight: contract.incidences?.has_vacation !== false,
     isApprentice: Boolean(contract.is_apprentice || contract.regime === 'APPRENTICE'),
     fgtsBalancePrior,
     inssParameters,

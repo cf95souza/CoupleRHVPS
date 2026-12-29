@@ -4,16 +4,18 @@ import {
   Watch, 
   Clock, 
   ShieldCheck, 
-  CalendarDays 
+  CalendarDays,
+  FileText
 } from 'lucide-react';
 import TimeManagement from './TimeManagement';
 import Timesheet from './Timesheet';
 import ManagerApprovals from '../Approvals/ManagerApprovals';
 import WorkSchedulesList from '../Timekeeping/WorkSchedules/List';
 import HolidaysList from '../Timekeeping/Holidays/List';
+import TimeJustifications from './Justifications';
 import { ScrollableTabs } from '../../components/ui/ScrollableTabs';
 
-type TabKey = 'gestao' | 'espelho' | 'aprovacoes' | 'jornadas' | 'feriados';
+type TabKey = 'gestao' | 'espelho' | 'aprovacoes' | 'jornadas' | 'feriados' | 'justificativas';
 
 interface TabItem {
   id: TabKey;
@@ -27,6 +29,7 @@ const TABS: TabItem[] = [
   { id: 'aprovacoes', label: 'Aprovações da Equipe', icon: ShieldCheck },
   { id: 'jornadas', label: 'Jornadas de Trabalho', icon: CalendarDays },
   { id: 'feriados', label: 'Feriados', icon: CalendarDays },
+  { id: 'justificativas', label: 'Justificativas', icon: FileText },
 ];
 
 export default function TimeTrackingHub() {
@@ -65,6 +68,7 @@ export default function TimeTrackingHub() {
         {currentTab === 'aprovacoes' && <ManagerApprovals />}
         {currentTab === 'jornadas' && <WorkSchedulesList />}
         {currentTab === 'feriados' && <HolidaysList />}
+        {currentTab === 'justificativas' && <TimeJustifications />}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { X, Shield, User, Check, Power, AlertCircle, Briefcase, Globe, Filter, Users as UsersIcon, UserCheck } from "lucide-react";
+import { X, Shield, Check, Power, AlertCircle, Briefcase, Globe, Filter, Users as UsersIcon, UserCheck, Building2, Mail, User } from "lucide-react";
 import { toast } from "sonner";
 import { 
   UserManagementService, 
@@ -8,7 +8,7 @@ import {
   type TenantUserDetails, 
   type WorkerOption, 
 } from "../../../services/settings/userManagementService";
-import type { UserRole } from "../../../services/security/rbacService";
+import type { CompanyOption } from "./CreateUserModal";
 
 interface RoleOption {
   id: string;
@@ -24,6 +24,7 @@ interface EditUserModalProps {
   user: TenantUserDetails | null;
   roles: RoleOption[];
   workers: WorkerOption[];
+  companies?: CompanyOption[];
   onSuccess: () => void;
 }
 
@@ -33,28 +34,65 @@ export default function EditUserModal({
   user,
   roles,
   workers,
+  companies = [],
   onSuccess
 }: EditUserModalProps) {
+  const [fullName, setFullName] = useState<string>("");
+  const [email, setEmail] = useState<string>("");
   const [selectedRoleId, setSelectedRoleId] = useState<string>("");
   const [selectedRoleEnum, setSelectedRoleEnum] = useState<string>("employee");
   const [selectedWorkerId, setSelectedWorkerId] = useState<string>("");
   const [scopeMode, setScopeMode] = useState<'ALL' | 'RESTRICTED' | 'OWN_TEAM' | 'SELF_ONLY'>('ALL');
+  const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
+  const [loadingScopes, setLoadingScopes] = useState<boolean>(false);
   const [isActive, setIsActive] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen && user) {
+      setFullName(user.full_name || "");
+      setEmail(user.email || "");
       setSelectedRoleId(user.role_id || "");
       setSelectedRoleEnum(user.role);
       setSelectedWorkerId(user.worker_id || "");
       setScopeMode(user.scope_mode || 'ALL');
+      setSelectedCompanyIds(user.company_ids || []);
       setIsActive(user.is_active);
       setError(null);
+
+      let active = true;
+      setLoadingScopes(true);
+      UserManagementService.fetchUserScopes(user.tenant_user_id)
+        .then((res) => {
+          if (!active) return;
+          const companyScopes = res.scopes
+            .filter((s) => s.scope_type === 'COMPANY')
+            .map((s) => s.scope_target_id);
+          setSelectedCompanyIds(companyScopes);
+        })
+        .catch(() => {
+          // Mantém lista inicial caso endpoint não esteja disponível
+        })
+        .finally(() => {
+          if (active) setLoadingScopes(false);
+        });
+
+      return () => {
+        active = false;
+      };
     }
   }, [isOpen, user]);
 
   if (!isOpen || !user) return null;
+
+  const toggleCompany = (companyId: string) => {
+    setSelectedCompanyIds((prev) =>
+      prev.includes(companyId)
+        ? prev.filter((id) => id !== companyId)
+        : [...prev, companyId]
+    );
+  };
 
   const handleRoleChange = (roleId: string) => {
     setSelectedRoleId(roleId);
@@ -71,9 +109,33 @@ export default function EditUserModal({
       return;
     }
 
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+    const originalName = (user.full_name || "").trim();
+    const originalEmail = (user.email || "").trim().toLowerCase();
+    const profileChanged = trimmedName !== originalName || trimmedEmail !== originalEmail;
+
+    if (profileChanged) {
+      if (trimmedName.length < 2) {
+        setError("O nome completo deve ter ao menos 2 caracteres.");
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        setError("Informe um endereço de e-mail válido.");
+        return;
+      }
+    }
+
     try {
       setLoading(true);
       setError(null);
+
+      if (profileChanged) {
+        await UserManagementService.updateUserProfile(user.tenant_user_id, {
+          full_name: trimmedName,
+          email: trimmedEmail,
+        });
+      }
 
       await UserManagementService.updateUserAccess({
         tenant_user_id: user.tenant_user_id,
@@ -81,6 +143,7 @@ export default function EditUserModal({
         role_id: selectedRoleId || null,
         worker_id: selectedWorkerId || null,
         scope_mode: scopeMode,
+        company_ids: scopeMode === 'RESTRICTED' ? selectedCompanyIds : [],
         is_active: isActive,
       });
 
@@ -89,7 +152,7 @@ export default function EditUserModal({
       onClose();
     } catch (err: any) {
       console.error("Erro ao salvar permissões:", err);
-      setError(err.message || "Ocorreu um erro ao atualizar os acessos do usuário.");
+      setError(err?.data?.error || err.message || "Ocorreu um erro ao atualizar os acessos do usuário.");
       toast.error("Falha ao atualizar usuário.");
     } finally {
       setLoading(false);
@@ -98,7 +161,7 @@ export default function EditUserModal({
 
   return createPortal(
     <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden animate-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200">
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
           <div className="flex items-center gap-3">
@@ -129,20 +192,53 @@ export default function EditUserModal({
 
           {/* User Summary Card */}
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-sm">
-                {user.full_name?.charAt(0).toUpperCase() || 'U'}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-sm shrink-0">
+                {(fullName || user.full_name)?.charAt(0).toUpperCase() || 'U'}
               </div>
-              <div>
-                <p className="text-sm font-bold text-slate-900">{user.full_name}</p>
-                <p className="text-xs text-slate-500">{user.email}</p>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 truncate">{fullName || user.full_name}</p>
+                <p className="text-xs text-slate-500 truncate">{email || user.email}</p>
               </div>
             </div>
-            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold ${
+            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold shrink-0 ${
               isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
             }`}>
               {isActive ? 'Ativo' : 'Inativo'}
             </span>
+          </div>
+
+          {/* Nome e E-mail de Acesso */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                <User size={14} className="text-slate-500" />
+                Nome Completo
+              </label>
+              <input
+                type="text"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+                minLength={2}
+                maxLength={180}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-slate-800"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1.5">
+                <Mail size={14} className="text-slate-500" />
+                E-mail de Acesso
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                maxLength={254}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all text-slate-800"
+              />
+            </div>
           </div>
 
           {/* Perfil de Acesso (Role) */}
@@ -266,6 +362,56 @@ export default function EditUserModal({
                 </span>
               </label>
             </div>
+
+            {scopeMode === 'RESTRICTED' && (
+              <div className="mt-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                    <Building2 size={13} className="text-amber-600" />
+                    Empresas Autorizadas ({selectedCompanyIds.length})
+                  </label>
+                  {loadingScopes && (
+                    <span className="text-[11px] text-slate-400">Carregando empresas...</span>
+                  )}
+                </div>
+
+                <div className="border border-slate-200 rounded-lg bg-slate-50/70 max-h-40 overflow-y-auto divide-y divide-slate-200">
+                  {companies.length === 0 ? (
+                    <p className="p-3 text-xs text-slate-500">
+                      Nenhuma empresa disponível para vinculação.
+                    </p>
+                  ) : (
+                    companies.map((c) => {
+                      const checked = selectedCompanyIds.includes(c.id);
+                      return (
+                        <label
+                          key={c.id}
+                          className="flex items-center gap-2.5 px-3 py-2 text-xs text-slate-700 hover:bg-white cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleCompany(c.id)}
+                            className="w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold text-slate-800 truncate">
+                              {c.trade_name || c.corporate_name}
+                            </p>
+                            {c.cnpj && (
+                              <p className="text-[11px] text-slate-500 font-mono">{c.cnpj}</p>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  O usuário verá apenas as empresas marcadas acima e as novas empresas que ele mesmo cadastrar.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Status Ativo/Inativo */}

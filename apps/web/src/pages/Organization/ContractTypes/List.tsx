@@ -26,6 +26,8 @@ interface ContractType {
   term_type: string;
   default_days: number | null;
   has_fgts: boolean;
+  has_inss?: boolean;
+  has_irrf?: boolean;
   has_13th: boolean;
   has_vacation: boolean;
   status: string;
@@ -218,7 +220,7 @@ export default function () {
                       )}
                     </td>
                     <td className="px-6 py-4">
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <span className="text-xs flex items-center gap-1" title="Férias">
                           {item.has_vacation ? <Check size={14} className="text-emerald-500"/> : <X size={14} className="text-red-400"/>} Fér
                         </span>
@@ -227,6 +229,12 @@ export default function () {
                         </span>
                         <span className="text-xs flex items-center gap-1" title="FGTS">
                           {item.has_fgts ? <Check size={14} className="text-emerald-500"/> : <X size={14} className="text-red-400"/>} FGTS
+                        </span>
+                        <span className="text-xs flex items-center gap-1" title="INSS">
+                          {item.has_inss !== false ? <Check size={14} className="text-emerald-500"/> : <X size={14} className="text-red-400"/>} INSS
+                        </span>
+                        <span className="text-xs flex items-center gap-1" title="IRRF">
+                          {item.has_irrf !== false ? <Check size={14} className="text-emerald-500"/> : <X size={14} className="text-red-400"/>} IRRF
                         </span>
                       </div>
                     </td>

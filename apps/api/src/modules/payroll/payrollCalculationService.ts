@@ -14,6 +14,7 @@ import {
   getDaysInMonth,
   isDeductionEligibleForPeriod,
   calculateDeductionAmount,
+  calculateProportionalAdvance,
   evaluateIRRFDependents,
   calculateThirteenthAvos,
   calculateThirteenthValues,
@@ -376,7 +377,17 @@ export async function loadPeriodCalculationData(
       c.id, c.worker_id, c.company_id, c.department_id, c.position_id, c.cost_center_id,
       c.workplace_id, c.base_salary, c.status,
       c.admission_date, c.termination_date, c.receives_advance, c.advance_percentage,
-      c.monthly_hours, c.weekly_hours, c.regime, c.incidences AS contract_incidences,
+      c.monthly_hours, c.weekly_hours, c.regime,
+      CASE WHEN ct.id IS NOT NULL THEN
+        COALESCE(c.incidences, '{}'::jsonb) || jsonb_build_object(
+          'has_inss', ct.has_inss,
+          'has_fgts', ct.has_fgts,
+          'has_irrf', ct.has_irrf,
+          'has_13th', ct.has_13th,
+          'has_vacation', ct.has_vacation
+        )
+      ELSE c.incidences
+      END AS contract_incidences,
       c.union_id, c.collective_agreement_id,
       COALESCE(c.calculation_regime, ct.calculation_regime, 'CLT') AS calculation_regime,
       COALESCE(c.esocial_category_code, ct.esocial_category_code, '101') AS esocial_category_code,
@@ -1248,8 +1259,9 @@ export async function calculateSingleContract(
   let leaveImpact: LeavePeriodImpactResult | null = null;
   let maternityDeduction = 0;
   let diasTrabalhados = calculateWorkingDays(admissionStr, period.year, period.month);
+  let vacOverlapDaysInMonth = 0;
 
-  if (period.type === 'MONTHLY') {
+  if (period.type === 'MONTHLY' || period.type === 'ADVANCE' || period.type === 'COMPLEMENTARY') {
     const rawVacs = data.vacSchedulesByContract.get(contract.id) || [];
     if (rawVacs.length > 0) {
       const contractVacations = rawVacs.map((v: any) => ({
@@ -1260,14 +1272,13 @@ export async function calculateSingleContract(
         days_taken: Number(v.days_count),
         status: 'APPROVED_DP',
       }));
-      if (isVacationCrossingMonth(contractVacations[0].start_date, contractVacations[0].end_date, period.year, period.month)) {
-        const vacRes = calculateVacationDaysInMonth(contractVacations, period.year, period.month, diasTrabalhados);
-        diasTrabalhados = vacRes.remainingWorkedDays;
-      }
+      const vacRes = calculateVacationDaysInMonth(contractVacations, period.year, period.month, diasTrabalhados);
+      vacOverlapDaysInMonth = vacRes.vacationCommercialDays;
+      diasTrabalhados = vacRes.remainingWorkedDays;
     }
   }
 
-  if (period.type === 'MONTHLY' || period.type === 'COMPLEMENTARY') {
+  if (period.type === 'MONTHLY' || period.type === 'COMPLEMENTARY' || period.type === 'ADVANCE') {
     leaveImpact = LeaveImpactCalculator.calculatePeriodImpact({
       leaves: contractLeaves,
       periodYear: period.year,
@@ -1279,23 +1290,30 @@ export async function calculateSingleContract(
   }
 
   const hasZeroCompanyPaidDaysInMonth = Boolean(
-    leaveImpact &&
-      leaveImpact.appliedLeaveIds.length > 0 &&
-      diasTrabalhados === 0 &&
-      leaveImpact.companyPaidSickDays === 0 &&
-      leaveImpact.maternityDeductibleDays + leaveImpact.maternityExtendedDays === 0
+    diasTrabalhados === 0 &&
+      (!leaveImpact ||
+        (leaveImpact.companyPaidSickDays === 0 &&
+          leaveImpact.maternityDeductibleDays + leaveImpact.maternityExtendedDays === 0))
   );
 
   if (period.type === 'ADVANCE') {
     if (contract.receives_advance === false) return { skipped: true };
     const rAdv = applicableRubrics[0];
     const advPct = Number(contract.advance_percentage ?? rAdv.percentage ?? 40);
+    const advCalc = calculateProportionalAdvance({
+      baseSalary,
+      advancePercentage: advPct,
+      workedDaysInMonth: diasTrabalhados,
+      receivesAdvance: contract.receives_advance !== false,
+    });
+    if (!advCalc.eligible) return { skipped: true };
     eventos.push({
       rubric_id: rAdv.id,
-      manual_value: round2(baseSalary * (advPct / 100)),
-      quantity: 1,
+      manual_value: advCalc.advanceAmount,
+      quantity: advCalc.workedDays,
     });
   } else if (period.type === 'VACATION') {
+    if (contract.contract_incidences?.has_vacation === false) return { skipped: true };
     const contractVacations = data.vacSchedulesByContract.get(contract.id) || [];
     if (contractVacations.length === 0) return { skipped: true };
 
@@ -1349,7 +1367,9 @@ export async function calculateSingleContract(
       (acc: number, v: any) => acc + Number(v.sell_days_count || 0),
       0
     );
-    const hasAdvance13th = contractVacations.some((v: any) => Boolean(v.wants_thirteenth_advance));
+    const hasAdvance13th =
+      contract.contract_incidences?.has_13th !== false &&
+      contractVacations.some((v: any) => Boolean(v.wants_thirteenth_advance));
 
     const entVac = VacationEnterpriseCalculator.calculateEnterpriseVacation({
       baseSalary,
@@ -1430,6 +1450,7 @@ export async function calculateSingleContract(
     period.type === 'THIRTEENTH_SINGLE' ||
     period.type === 'THIRTEENTH_COMPLEMENTARY'
   ) {
+    if (contract.contract_incidences?.has_13th === false) return { skipped: true };
     const is13Comp = period.type === 'THIRTEENTH_COMPLEMENTARY';
     const is13Single = period.type === 'THIRTEENTH_SINGLE';
     const targetYear = is13Comp ? period.year - 1 : period.year;
@@ -1831,7 +1852,7 @@ export async function calculateSingleContract(
         rubricsByCode.get('1001');
 
       if (salarioRubric) {
-        eventos.push({ rubric_id: salarioRubric.id, quantity: 30, manual_value: null });
+        eventos.push({ rubric_id: salarioRubric.id, quantity: diasTrabalhados, manual_value: null });
       }
     }
 
@@ -1892,9 +1913,8 @@ export async function calculateSingleContract(
 
       if (period.type === 'MONTHLY' || period.type === 'COMPLEMENTARY') {
         const { diasUteis } = getCalendarDaysForContract(data, contract);
-        const rawVacs = data.vacSchedulesByContract.get(contract.id) || [];
-        const vacDays = rawVacs.reduce((acc: number, v: any) => acc + Number(v.days_count || 0), 0);
-        const leaveDays = leaveImpact ? Math.max(0, 30 - diasTrabalhados) : 0;
+        const vacDays = vacOverlapDaysInMonth;
+        const leaveDays = leaveImpact ? Math.max(0, 30 - diasTrabalhados - vacDays) : 0;
 
         for (const eb of contractBenefits) {
           if (eb.benefit_type === 'TRANSPORTATION_VOUCHER') {

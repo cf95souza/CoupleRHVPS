@@ -12,6 +12,7 @@ import { supabase } from "../../lib/apiClient";
 import { useCompany } from "../../contexts/CompanyContext";
 import { Pagination } from "../../components/Pagination";
 import { TimeClosureService } from "../../services/timeTracking/timeClosureService";
+import { isContractEligibleForCompetence } from "../../services/timeTracking/timeManagementService";
 
 interface PayrollPeriod {
   id: string;
@@ -24,6 +25,9 @@ interface PayrollPeriod {
 interface Contract {
   id: string;
   worker_name: string;
+  status?: string;
+  admission_date?: string | null;
+  termination_date?: string | null;
 }
 
 interface Rubric {
@@ -58,6 +62,7 @@ export default function Timesheet() {
 
   const [periods, setPeriods] = useState<PayrollPeriod[]>([]);
   const [activePeriodId, setActivePeriodId] = useState<string>("");
+  const [allContracts, setAllContracts] = useState<Contract[]>([]);
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [rubrics, setRubrics] = useState<Rubric[]>([]);
   
@@ -67,6 +72,16 @@ export default function Timesheet() {
   useEffect(() => {
     fetchInitialData();
   }, [selectedCompanyId]);
+
+  useEffect(() => {
+    const selectedPeriod = periods.find((p) => p.id === activePeriodId);
+    const eligible = selectedPeriod
+      ? allContracts.filter((c) =>
+          isContractEligibleForCompetence(c, selectedPeriod.year, selectedPeriod.month)
+        )
+      : allContracts.filter((c) => isContractEligibleForCompetence(c));
+    setContracts(eligible);
+  }, [activePeriodId, periods, allContracts]);
 
   useEffect(() => {
     if (activePeriodId) {
@@ -114,17 +129,20 @@ export default function Timesheet() {
         
       if (rubricsData) setRubrics(rubricsData);
 
-      // Buscar contratos ativos
+      // Buscar contratos elegíveis da empresa (filtrados por competência e desligamento)
       let contractsQuery = supabase
         .from("employment_contracts")
         .select(`
           id,
+          status,
+          admission_date,
+          termination_date,
           workers (
-            people ( full_name )
+            requires_time_punch,
+            people ( full_name, requires_time_punch )
           )
         `)
-        .eq("tenant_id", tenantData.tenant_id)
-        .eq("status", "ACTIVE");
+        .eq("tenant_id", tenantData.tenant_id);
 
       if (selectedCompanyId) {
         contractsQuery = contractsQuery.eq("company_id", selectedCompanyId);
@@ -132,10 +150,22 @@ export default function Timesheet() {
 
       const { data: contractsData } = await contractsQuery;
       if (contractsData) {
-        setContracts(contractsData.map((c: any) => ({
-          id: c.id,
-          worker_name: c.workers?.people?.full_name || "Desconhecido"
-        })).sort((a, b) => a.worker_name.localeCompare(b.worker_name)));
+        setAllContracts(
+          contractsData
+            .filter(
+              (c: any) =>
+                c.workers?.requires_time_punch !== false &&
+                c.workers?.people?.requires_time_punch !== false
+            )
+            .map((c: any) => ({
+              id: c.id,
+              status: c.status,
+              admission_date: c.admission_date || null,
+              termination_date: c.termination_date || null,
+              worker_name: c.workers?.people?.full_name || "Desconhecido"
+            }))
+            .sort((a, b) => a.worker_name.localeCompare(b.worker_name))
+        );
       }
     } catch (err) {
       console.error(err);
@@ -361,7 +391,7 @@ export default function Timesheet() {
             period_end: endDate,
             status: "CLOSED",
             total_contracts: contracts.length,
-            closed_by: userData.user?.id,
+            closed_by: userData.user?.id || null,
             closed_at: new Date().toISOString()
           },
           { onConflict: "tenant_id, payroll_period_id, company_id" }
@@ -369,26 +399,34 @@ export default function Timesheet() {
         .select("id")
         .single();
 
+      if (closureError) throw closureError;
       const closureId = closureData?.id || null;
 
-      // 2. Buscar eventos existentes para conciliação idempotente
+      // 2. Buscar eventos existentes para conciliação idempotente apenas dos contratos filtrados
       const rubricIds = rubrics.map((r) => r.id);
-      const { data: existingEvents } = await supabase
-        .from("payroll_variable_events")
-        .select("id, origin, rubric_id")
-        .eq("period_id", activePeriodId)
-        .in("rubric_id", rubricIds);
-
-      // Deletar apenas eventos anteriores gerados pelo Ponto (preserva origin = 'MANUAL')
-      const timeEventsToDelete = (existingEvents || [])
-        .filter((e) => e.origin === "TIME_TRACKING" || !e.origin)
-        .map((e) => e.id);
-
-      if (timeEventsToDelete.length > 0) {
-        await supabase
+      const contractIds = contracts.map((c) => c.id);
+      if (rubricIds.length > 0 && contractIds.length > 0) {
+        const { data: existingEvents, error: existingErr } = await supabase
           .from("payroll_variable_events")
-          .delete()
-          .in("id", timeEventsToDelete);
+          .select("id, origin, rubric_id")
+          .eq("period_id", activePeriodId)
+          .in("contract_id", contractIds)
+          .in("rubric_id", rubricIds);
+
+        if (existingErr) throw existingErr;
+
+        // Deletar apenas eventos anteriores gerados pelo Ponto (preserva origin = 'MANUAL')
+        const timeEventsToDelete = (existingEvents || [])
+          .filter((e) => e.origin === "TIME_TRACKING" || !e.origin)
+          .map((e) => e.id);
+
+        if (timeEventsToDelete.length > 0) {
+          const { error: delError } = await supabase
+            .from("payroll_variable_events")
+            .delete()
+            .in("id", timeEventsToDelete);
+          if (delError) throw delError;
+        }
       }
 
       // 3. Preparar novos inserts com origin = 'TIME_TRACKING' e rastreio

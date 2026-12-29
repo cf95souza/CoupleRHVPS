@@ -40,6 +40,16 @@ const resetPasswordSchema = z.object({
   revoke_sessions: z.boolean().optional().default(true),
 });
 
+const updateUserProfileSchema = z.object({
+  full_name: z.string().trim().min(2, 'O nome completo deve ter ao menos 2 caracteres.').max(180),
+  email: z
+    .string()
+    .trim()
+    .email('Informe um endereço de e-mail válido.')
+    .max(254)
+    .transform((v) => v.toLowerCase()),
+});
+
 const uuidParamSchema = z.string().uuid('Identificador de usuário inválido.');
 
 const updateScopesSchema = z.object({
@@ -163,38 +173,70 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
             throw err;
           }
 
-          // 4. Validar colaborador vinculado (se informado) pertence ao tenant
+          // 4. Identificar escopo do ator (blindagem contra escalada por usuários restritos)
+          const actorTuRes = await client.query(
+            `SELECT id, role, COALESCE(scope_mode, 'ALL') AS scope_mode
+             FROM public.tenant_users
+             WHERE user_id = $1::uuid AND tenant_id = $2::uuid
+             LIMIT 1;`,
+            [request.user!.sub, tenantId]
+          );
+          const actorScopeMode = String(actorTuRes.rows[0]?.scope_mode || 'ALL').toUpperCase();
+          const isGlobalActor = actorRole === 'system_admin' || actorScopeMode === 'ALL';
+
+          if (!isGlobalActor && scope_mode === 'ALL') {
+            const err: any = new Error(
+              'Escalada de privilégio bloqueada: usuários com visão restrita não podem criar acessos com escopo global (ALL).'
+            );
+            err.statusCode = 403;
+            err.code = 'FORBIDDEN_PRIVILEGE_ESCALATION';
+            throw err;
+          }
+
+          // 5. Validar colaborador vinculado (se informado) pertence ao tenant e ao escopo do ator
           if (worker_id) {
             const workerRes = await client.query(
               `SELECT id FROM public.workers WHERE id = $1::uuid AND tenant_id = $2::uuid LIMIT 1;`,
               [worker_id, tenantId]
             );
             if (workerRes.rows.length === 0) {
-              const err: any = new Error('Colaborador informado não pertence a esta organização.');
-              err.statusCode = 400;
+              const err: any = new Error('Colaborador informado não pertence a esta organização ou está fora do seu escopo.');
+              err.statusCode = 403;
+              err.code = 'FORBIDDEN_OUT_OF_SCOPE';
               throw err;
             }
           }
 
-          // 5. Validar empresas autorizadas (se informadas) pertencem ao tenant
+          // 6. Validar empresas autorizadas (se informadas) pertencem ao tenant e ao escopo do ator
           const uniqueCompanyIds = Array.from(new Set(company_ids));
           if (uniqueCompanyIds.length > 0) {
             const companiesRes = await client.query(
-              `SELECT id FROM public.companies WHERE tenant_id = $1::uuid AND id = ANY($2::uuid[]);`,
+              `SELECT id
+               FROM public.companies
+               WHERE tenant_id = $1::uuid
+                 AND id = ANY($2::uuid[])
+                 AND public.can_access_company($1::uuid, id);`,
               [tenantId, uniqueCompanyIds]
             );
             if (companiesRes.rows.length !== uniqueCompanyIds.length) {
-              const err: any = new Error('Uma ou mais empresas selecionadas não pertencem a esta organização.');
-              err.statusCode = 400;
+              const err: any = new Error(
+                'Uma ou mais empresas selecionadas não pertencem a esta organização ou estão fora do seu escopo autorizado.'
+              );
+              err.statusCode = 403;
+              err.code = 'FORBIDDEN_COMPANY_OUT_OF_SCOPE';
               throw err;
             }
           }
 
-          // 6. Definir modo de escopo efetivo
+          // 7. Definir modo de escopo efetivo (usuário restrito nunca cria acesso ALL)
           const effectiveScopeMode: 'ALL' | 'RESTRICTED' | 'OWN_TEAM' | 'SELF_ONLY' =
-            scope_mode || (uniqueCompanyIds.length > 0 ? 'RESTRICTED' : 'ALL');
+            !isGlobalActor
+              ? scope_mode && scope_mode !== 'ALL'
+                ? scope_mode
+                : 'RESTRICTED'
+              : scope_mode || (uniqueCompanyIds.length > 0 ? 'RESTRICTED' : 'ALL');
 
-          // 7. Criar registro em public.users (com Argon2id e email_verified_at preenchido)
+          // 8. Criar registro em public.users (com Argon2id e email_verified_at preenchido)
           const userInsertRes = await client.query(
             `INSERT INTO public.users (
                email,
@@ -555,6 +597,194 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
   );
 
   /**
+   * PATCH /api/v1/users/tenant-access/:id/profile
+   * Atualiza nome completo e e-mail de login de um usuário da organização.
+   * Restrito a system_admin e tenant_admin, com anti-escalada e checagem de escopo.
+   */
+  app.patch(
+    '/tenant-access/:id/profile',
+    { preHandler: [authenticate, requireAdminRole] },
+    async (request, reply) => {
+      const tenantId = request.user?.tenant_id;
+      const actorId = request.user?.sub;
+      const actorRole = String(request.user?.role || '').toLowerCase();
+      const actorSessionId = request.user?.session_id || null;
+
+      if (!tenantId) {
+        return reply.status(400).send({
+          success: false,
+          error: 'Contexto de organização (tenant) obrigatório.',
+        });
+      }
+
+      if (actorRole !== 'system_admin' && actorRole !== 'tenant_admin') {
+        return reply.status(403).send({
+          success: false,
+          code: 'FORBIDDEN_ADMIN_ONLY',
+          error: 'Apenas administradores podem alterar o e-mail ou nome de um usuário.',
+        });
+      }
+
+      if (!request.withContext) {
+        return reply.status(500).send({ success: false, error: 'Contexto de banco não inicializado.' });
+      }
+
+      const { id } = request.params as { id: string };
+      const idValidation = uuidParamSchema.safeParse(id);
+      if (!idValidation.success) {
+        return reply.status(400).send({
+          success: false,
+          error: 'Identificador de vínculo do usuário inválido.',
+        });
+      }
+
+      const parseResult = updateUserProfileSchema.safeParse(request.body);
+      if (!parseResult.success) {
+        const firstIssue = parseResult.error.issues[0]?.message || 'Dados inválidos para atualização do perfil.';
+        return reply.status(400).send({
+          success: false,
+          error: firstIssue,
+          details: parseResult.error.format(),
+        });
+      }
+
+      const { full_name, email } = parseResult.data;
+
+      try {
+        const updated = await request.withContext(async (client) => {
+          const actorTuRes = await client.query(
+            `SELECT role, COALESCE(scope_mode, 'ALL') AS scope_mode
+             FROM public.tenant_users
+             WHERE user_id = $1::uuid AND tenant_id = $2::uuid
+             LIMIT 1;`,
+            [actorId, tenantId]
+          );
+          const actorScopeMode = String(actorTuRes.rows[0]?.scope_mode || 'ALL').toUpperCase();
+          const isGlobalActor = actorRole === 'system_admin' || actorScopeMode === 'ALL';
+
+          const targetRes = await client.query(
+            `SELECT
+               tu.id AS tenant_user_id,
+               tu.user_id,
+               tu.role,
+               COALESCE(tu.scope_mode, 'ALL') AS scope_mode,
+               u.full_name,
+               u.email::text AS email
+             FROM public.tenant_users tu
+             JOIN public.users u ON u.id = tu.user_id
+             WHERE tu.id = $1::uuid
+               AND tu.tenant_id = $2::uuid
+             LIMIT 1;`,
+            [id, tenantId]
+          );
+
+          if (targetRes.rows.length === 0) {
+            const err: any = new Error('Usuário não encontrado nesta organização.');
+            err.statusCode = 404;
+            err.code = 'NOT_FOUND';
+            throw err;
+          }
+
+          const target = targetRes.rows[0];
+          const targetRole = String(target.role || '').toLowerCase();
+
+          if (targetRole === 'system_admin' && actorRole !== 'system_admin') {
+            const err: any = new Error(
+              'Escalada de privilégio bloqueada: apenas Super Administrador pode editar outro Super Administrador.'
+            );
+            err.statusCode = 403;
+            err.code = 'FORBIDDEN_PRIVILEGE_ESCALATION';
+            throw err;
+          }
+
+          if (!isGlobalActor && String(target.scope_mode).toUpperCase() === 'ALL') {
+            const err: any = new Error(
+              'Escalada de privilégio bloqueada: usuários restritos não podem editar usuários com escopo global.'
+            );
+            err.statusCode = 403;
+            err.code = 'FORBIDDEN_PRIVILEGE_ESCALATION';
+            throw err;
+          }
+
+          const dupRes = await client.query(
+            `SELECT id FROM public.users WHERE lower(email::text) = lower($1) AND id <> $2::uuid LIMIT 1;`,
+            [email, target.user_id]
+          );
+          if (dupRes.rows.length > 0) {
+            const err: any = new Error('Já existe outro usuário cadastrado com este e-mail.');
+            err.statusCode = 409;
+            err.code = 'EMAIL_ALREADY_EXISTS';
+            throw err;
+          }
+
+          const updRes = await client.query(
+            `UPDATE public.users
+             SET full_name = $1,
+                 email = $2::citext,
+                 updated_at = NOW()
+             WHERE id = $3::uuid
+             RETURNING id, full_name, email::text AS email;`,
+            [full_name, email, target.user_id]
+          );
+
+          const emailChanged = String(target.email || '').toLowerCase() !== email.toLowerCase();
+          if (emailChanged) {
+            if (target.user_id === actorId && actorSessionId) {
+              await client.query(
+                `UPDATE public.user_sessions
+                 SET revoked_at = NOW()
+                 WHERE user_id = $1::uuid AND revoked_at IS NULL AND id <> $2::uuid;`,
+                [target.user_id, actorSessionId]
+              );
+            } else {
+              await client.query(
+                `UPDATE public.user_sessions
+                 SET revoked_at = NOW()
+                 WHERE user_id = $1::uuid AND revoked_at IS NULL;`,
+                [target.user_id]
+              );
+            }
+          }
+
+          return {
+            tenant_user_id: target.tenant_user_id,
+            user_id: updRes.rows[0].id,
+            full_name: updRes.rows[0].full_name,
+            email: updRes.rows[0].email,
+            email_changed: emailChanged,
+          };
+        });
+
+        return reply.send({
+          success: true,
+          message: 'Dados cadastrais do usuário atualizados com sucesso.',
+          data: updated,
+        });
+      } catch (err: any) {
+        if (err?.statusCode) {
+          return reply.status(err.statusCode).send({
+            success: false,
+            code: err.code || 'UPDATE_USER_PROFILE_ERROR',
+            error: err.message,
+          });
+        }
+        if (err?.code === '23505') {
+          return reply.status(409).send({
+            success: false,
+            code: 'EMAIL_ALREADY_EXISTS',
+            error: 'Já existe outro usuário cadastrado com este e-mail.',
+          });
+        }
+        request.log.error(err, '[USER_ACCESS] Erro ao atualizar nome/e-mail do usuário');
+        return reply.status(500).send({
+          success: false,
+          error: 'Não foi possível atualizar o perfil do usuário.',
+        });
+      }
+    }
+  );
+
+  /**
    * GET /api/v1/users/me/companies
    * Retorna as empresas autorizadas para o usuário logado
    */
@@ -569,51 +799,17 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
 
     try {
       const companies = await request.withContext(async (client) => {
-        // Se for ADMIN/System Admin, retorna todas as empresas do tenant
-        if (role === 'ADMIN' || role === 'system_admin' || role === 'tenant_admin') {
-          const { rows } = await client.query(
-            `SELECT id, corporate_name, trade_name, cnpj, (status = 'ACTIVE') as is_active, status
-             FROM public.companies
-             WHERE tenant_id = $1::uuid
-             ORDER BY corporate_name ASC;`,
-            [tenantId]
-          );
-          return rows;
-        }
-
-        // Verifica o scope_mode do tenant_user
-        const tuRes = await client.query(
-          `SELECT id, scope_mode
-           FROM public.tenant_users
-           WHERE user_id = $1::uuid AND tenant_id = $2::uuid;`,
-          [userId, tenantId]
-        );
-
-        const scopeMode = tuRes.rows[0]?.scope_mode;
-        if (scopeMode === 'ALL') {
-          const { rows } = await client.query(
-            `SELECT id, corporate_name, trade_name, cnpj, (status = 'ACTIVE') as is_active, status
-             FROM public.companies
-             WHERE tenant_id = $1::uuid
-             ORDER BY corporate_name ASC;`,
-            [tenantId]
-          );
-          return rows;
-        }
-
-        // Se for RESTRICTED, busca as empresas atribuídas explicitamente
+        // Respeita sempre RLS + can_access_company (system_admin e scope_mode = 'ALL' veem todas;
+        // tenant_admin ou sócio com scope_mode = 'RESTRICTED' vê somente as autorizadas/criadas).
         const { rows } = await client.query(
-          `SELECT c.id, c.corporate_name, c.trade_name, c.cnpj, (c.status = 'ACTIVE') as is_active, c.status
-           FROM public.companies c
-           JOIN public.tenant_user_scopes s ON s.scope_target_id = c.id
-           JOIN public.tenant_users tu ON tu.id = s.tenant_user_id
-           WHERE tu.user_id = $1::uuid 
-             AND tu.tenant_id = $2::uuid
-             AND s.scope_type = 'COMPANY'
-           ORDER BY c.corporate_name ASC;`,
-          [userId, tenantId]
+          `SELECT id, corporate_name, trade_name, cnpj, (status = 'ACTIVE') as is_active, status
+           FROM public.companies
+           WHERE tenant_id = $1::uuid
+             AND deleted_at IS NULL
+             AND public.can_access_company($1::uuid, id)
+           ORDER BY corporate_name ASC;`,
+          [tenantId]
         );
-
         return rows;
       });
 
@@ -703,6 +899,17 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
 
       try {
         const result = await request.withContext(async (client) => {
+          const actorTuRes = await client.query(
+            `SELECT id, role, COALESCE(scope_mode, 'ALL') AS scope_mode
+             FROM public.tenant_users
+             WHERE user_id = $1::uuid AND tenant_id = $2::uuid
+             LIMIT 1;`,
+            [request.user!.sub, tenantId]
+          );
+          const actorRole = String(actorTuRes.rows[0]?.role || request.user?.role || '').toLowerCase();
+          const actorScopeMode = String(actorTuRes.rows[0]?.scope_mode || 'ALL').toUpperCase();
+          const isGlobalActor = actorRole === 'system_admin' || actorScopeMode === 'ALL';
+
           // Busca o registro do tenant_user
           const userRes = await client.query(
             `SELECT tu.id, tu.user_id, tu.tenant_id, tu.role, tu.worker_id, tu.scope_mode, tu.is_active,
@@ -717,7 +924,12 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
             return null;
           }
 
-          const user = userRes.rows[0];
+          const targetUser = userRes.rows[0];
+          if (!isGlobalActor && (targetUser.role === 'system_admin' || (targetUser.scope_mode || 'ALL') === 'ALL')) {
+            const err: any = new Error('Escalada ou consulta fora do seu escopo organizacional bloqueada.');
+            err.statusCode = 403;
+            throw err;
+          }
 
           // Busca os escopos granulares
           const scopesRes = await client.query(
@@ -729,7 +941,7 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
           );
 
           return {
-            ...user,
+            ...targetUser,
             scopes: scopesRes.rows,
           };
         });
@@ -746,6 +958,9 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
           data: result,
         });
       } catch (err: any) {
+        if (err?.statusCode) {
+          return reply.status(err.statusCode).send({ success: false, error: err.message });
+        }
         request.log.error(err, '[USER_ACCESS] Erro ao consultar escopos');
         return reply.status(500).send({
           success: false,
@@ -783,20 +998,82 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
 
       try {
         const updated = await request.withContext(async (client) => {
-          // 1. Atualizar tenant_users
-          const updRes = await client.query(
-            `UPDATE public.tenant_users
-             SET scope_mode = $1,
-                 worker_id = $2,
-                 updated_at = NOW()
-             WHERE id = $3::uuid AND tenant_id = $4::uuid
-             RETURNING id, scope_mode, worker_id;`,
-            [scopeMode, workerId || null, id, tenantId]
+          const actorTuRes = await client.query(
+            `SELECT id, role, COALESCE(scope_mode, 'ALL') AS scope_mode
+             FROM public.tenant_users
+             WHERE user_id = $1::uuid AND tenant_id = $2::uuid
+             LIMIT 1;`,
+            [request.user!.sub, tenantId]
+          );
+          const actorRole = String(actorTuRes.rows[0]?.role || request.user?.role || '').toLowerCase();
+          const actorScopeMode = String(actorTuRes.rows[0]?.scope_mode || 'ALL').toUpperCase();
+          const isGlobalActor = actorRole === 'system_admin' || actorScopeMode === 'ALL';
+
+          const targetRes = await client.query(
+            `SELECT id, role, COALESCE(scope_mode, 'ALL') AS scope_mode
+             FROM public.tenant_users
+             WHERE id = $1::uuid AND tenant_id = $2::uuid
+             LIMIT 1;`,
+            [id, tenantId]
           );
 
-          if (updRes.rows.length === 0) {
+          if (targetRes.rows.length === 0) {
             return null;
           }
+
+          const target = targetRes.rows[0];
+          if (target.role === 'system_admin' && actorRole !== 'system_admin') {
+            const err: any = new Error('Escalada de privilégio bloqueada: apenas system_admin pode alterar escopo de system_admin.');
+            err.statusCode = 403;
+            throw err;
+          }
+
+          if (!isGlobalActor && (target.scope_mode === 'ALL' || scopeMode === 'ALL')) {
+            const err: any = new Error('Escalada de privilégio bloqueada: usuários restritos não podem conceder escopo ALL nem editar usuários globais.');
+            err.statusCode = 403;
+            throw err;
+          }
+
+          // Validar alvos de empresa informados (pertencem ao tenant e ao escopo do ator)
+          const companyTargets = Array.from(
+            new Set((scopes || []).filter((s) => s.scopeType === 'COMPANY').map((s) => s.scopeTargetId))
+          );
+          if (companyTargets.length > 0) {
+            const compCheck = await client.query(
+              `SELECT id
+               FROM public.companies
+               WHERE tenant_id = $1::uuid
+                 AND id = ANY($2::uuid[])
+                 AND public.can_access_company($1::uuid, id);`,
+              [tenantId, companyTargets]
+            );
+            if (compCheck.rows.length !== companyTargets.length) {
+              const err: any = new Error('Uma ou mais empresas informadas não pertencem ao tenant ou estão fora do seu escopo autorizado.');
+              err.statusCode = 403;
+              throw err;
+            }
+          }
+
+          // 1. Atualizar tenant_users (preserva worker_id se workerId não foi enviado no payload)
+          const updRes =
+            workerId !== undefined
+              ? await client.query(
+                  `UPDATE public.tenant_users
+                   SET scope_mode = $1,
+                       worker_id = $2,
+                       updated_at = NOW()
+                   WHERE id = $3::uuid AND tenant_id = $4::uuid
+                   RETURNING id, scope_mode, worker_id;`,
+                  [scopeMode, workerId, id, tenantId]
+                )
+              : await client.query(
+                  `UPDATE public.tenant_users
+                   SET scope_mode = $1,
+                       updated_at = NOW()
+                   WHERE id = $2::uuid AND tenant_id = $3::uuid
+                   RETURNING id, scope_mode, worker_id;`,
+                  [scopeMode, id, tenantId]
+                );
 
           // 2. Limpar escopos anteriores deste tenant_user
           await client.query(
@@ -833,6 +1110,9 @@ export const userAccessRoutes: FastifyPluginAsync = async (app) => {
           data: updated,
         });
       } catch (err: any) {
+        if (err?.statusCode) {
+          return reply.status(err.statusCode).send({ success: false, error: err.message });
+        }
         request.log.error(err, '[USER_ACCESS] Erro ao atualizar escopos');
         return reply.status(500).send({
           success: false,

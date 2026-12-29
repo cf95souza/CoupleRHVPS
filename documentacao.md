@@ -1831,3 +1831,15 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
 - **Frontend (`apps/web/src/lib/apiClient.ts` e `apps/web/src/services/timeTracking/afdImportService.ts`)**:
   - `insert` e `update` agora desempacotam `res?.data ?? res` consistentemente.
   - Contadores de `imported` e `duplicates` no relatório AFD sincronizados com `inserted_count` e `skipped_count` reais do banco.
+
+
+---
+
+### 47.16 Cancelamento Auditado de Férias & Limpeza para Recálculo Posterior (29/12/2026)
+
+- **Migration `0080_vacation_cancellation_and_sync.sql`**:
+  - Colunas `cancelled_at`, `cancelled_by`, `cancellation_reason` e `balance_deducted` em `public.vacation_schedules`.
+  - Sincronização bidirecional corrigida em `fn_sync_vacation_periods()` para `INSERT` e `UPDATE`.
+  - RPC `SECURITY DEFINER` `public.cancel_vacation_schedule(UUID, TEXT)` com trava de folha fechada (`CLOSED`), devolução de dias ao período aquisitivo, remoção de holerites/IRRF/pensão em folhas `VACATION` abertas para permitir recálculo posterior, detecção de folhas `MONTHLY` calculadas sobrepostas, soft-delete de documentos de férias pendentes e restauração de `contracts.status = 'ACTIVE'`.
+- **Backend & Frontend**:
+  - Serviço `vacationLifecycleService.ts`, endpoints `POST /api/v1/vacations/schedules/:id/cancel` e `POST /api/v1/portal/vacations/:id/cancel`, modal `CancelVacationModal.tsx`, ações em `Vacations/List.tsx` e `VacationsTab.tsx`, integração CLT em `Wizard.tsx` e cancelamento de pendências no `EmployeePortal.tsx`.

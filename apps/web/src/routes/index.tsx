@@ -3,13 +3,14 @@ import DashboardLayout from '../layouts/DashboardLayout';
 import ProtectedRoute from '../components/ProtectedRoute';
 import RequirePermission from '../components/auth/RequirePermission';
 import AccessDenied403 from '../pages/AccessDenied403';
-import { AuthProvider } from '../contexts/AuthContext';
+import { AuthProvider, useAuth } from '../contexts/AuthContext';
 import { CompanyProvider } from '../contexts/CompanyContext';
 import Login from '../pages/Login';
 import UpdatePassword from '../pages/UpdatePassword';
 
 // Hubs dos 7 Módulos Unificados
 import Dashboard from '../pages/Dashboard';
+import OwnerPortal from '../pages/Portals/OwnerPortal';
 import EmployeesHub from '../pages/Employees/EmployeesHub';
 import OrganizationHub from '../pages/Organization/OrganizationHub';
 import TimeTrackingHub from '../pages/TimeTracking/TimeTrackingHub';
@@ -24,6 +25,14 @@ import EmployeePortalLogin from '../pages/Portals/Login';
 import PublicDocumentVerification from '../pages/Public/PublicDocumentVerification';
 import PublicPunchVerification from '../pages/Public/PublicPunchVerification';
 import AdmissionWizard from '../pages/PublicAdmission/AdmissionWizard';
+
+function DashboardEntry() {
+  const { hasPermission, isSystemAdmin } = useAuth();
+  if (!isSystemAdmin && !hasPermission('view_dashboard') && hasPermission('view_owner_portal')) {
+    return <Navigate to="/portal-dono" replace />;
+  }
+  return <Dashboard />;
+}
 
 // Formulários e Telas Filhas
 import CompanyForm from '../pages/Companies/Form';
@@ -74,8 +83,11 @@ export function AppRoutes() {
                 <DashboardLayout />
               </CompanyProvider>
             }>
-              {/* 1. Dashboard Principal */}
-              <Route path="/dashboard" element={<Dashboard />} />
+              {/* 1. Dashboard Principal & Portal Executivo do Dono */}
+              <Route path="/dashboard" element={<DashboardEntry />} />
+              <Route element={<RequirePermission permission="view_owner_portal" />}>
+                <Route path="/portal-dono" element={<OwnerPortal />} />
+              </Route>
 
               {/* 2. Colaboradores & Admissão */}
               <Route element={<RequirePermission permission={['view_employees', 'manage_employees', 'manage_terminations']} />}>

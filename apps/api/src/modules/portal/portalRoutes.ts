@@ -6,6 +6,7 @@ import { generateRotatingScheduleCalendar } from '@couplerh/payroll-core';
 import { env } from '../../config/env.js';
 import { StorageService } from '../../shared/storage/StorageService.js';
 import { authenticate } from '../auth/authMiddleware.js';
+import { cancelVacationSchedule, VacationLifecycleError } from '../vacations/vacationLifecycleService.js';
 
 const vacationRequestSchema = z.object({
   vacationPeriodId: z.string().uuid('ID do período aquisitivo inválido.'),
@@ -106,6 +107,7 @@ export const portalRoutes: FastifyPluginAsync = async (app) => {
       `SELECT c.*,
               COALESCE(comp.trade_name, comp.corporate_name) AS company_name,
               comp.cnpj AS company_cnpj,
+              COALESCE(comp.allow_portal_time_punch, TRUE) AS allow_portal_time_punch,
               dept.name AS department_name,
               pos.title AS position_title
        FROM public.contracts c
@@ -117,7 +119,15 @@ export const portalRoutes: FastifyPluginAsync = async (app) => {
        LIMIT 1;`,
       [worker.id]
     );
-    return { worker, contract: cRows[0] || null };
+    const activeContract = cRows[0] || null;
+    const workerRequiresPunch = worker.requires_time_punch !== false;
+    return {
+      worker,
+      contract: activeContract,
+      allowPortalTimePunch: activeContract
+        ? Boolean(activeContract.allow_portal_time_punch ?? true) && workerRequiresPunch
+        : false,
+    };
   };
 
   // 1. Perfil Completo do Colaborador Logado
@@ -328,7 +338,12 @@ export const portalRoutes: FastifyPluginAsync = async (app) => {
         list = single;
       }
 
-      return { isTelework: ctx.contract.regime === 'TELEWORK', workplaces: list };
+      return {
+        isTelework: ctx.contract.regime === 'TELEWORK',
+        allowPortalTimePunch:
+          Boolean(ctx.contract.allow_portal_time_punch ?? true) && ctx.worker?.requires_time_punch !== false,
+        workplaces: list,
+      };
     });
 
     return reply.send({ success: true, data });
@@ -1034,11 +1049,11 @@ export const portalRoutes: FastifyPluginAsync = async (app) => {
           `INSERT INTO public.vacation_schedules (
             tenant_id, vacation_period_id, contract_id, worker_id, requested_by_worker_id,
             start_date, end_date, days_count, sell_days_count, wants_thirteenth_advance,
-            status, leader_status, employee_notes
+            status, leader_status, employee_notes, balance_deducted
           ) VALUES (
             $1, $2, $3, $4, $4,
             $5, $6, $7, $8, $9,
-            'REQUESTED', $10, $11
+            'REQUESTED', $10, $11, FALSE
           ) RETURNING *;`,
           [
             request.user!.tenant_id,
@@ -1065,6 +1080,40 @@ export const portalRoutes: FastifyPluginAsync = async (app) => {
       });
     } catch (err: any) {
       return reply.status(400).send({ success: false, error: err.message });
+    }
+  });
+
+  // 6.1 Cancelamento de Solicitação Pendente pelo Próprio Colaborador
+  app.post('/vacations/:id/cancel', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!z.string().uuid().safeParse(id).success) {
+      return reply.status(400).send({ success: false, error: 'ID da solicitação inválido.' });
+    }
+    if (!request.withContext || !request.user) {
+      return reply.status(500).send({ success: false, error: 'Contexto não inicializado.' });
+    }
+
+    const body = (request.body || {}) as { reason?: string };
+
+    try {
+      const result = await request.withContext(async (client) => {
+        return cancelVacationSchedule(client, {
+          tenantId: request.user!.tenant_id!,
+          scheduleId: id,
+          reason: body.reason || 'Cancelado pelo colaborador antes da aprovação.',
+        });
+      });
+
+      return reply.send({
+        success: true,
+        message: 'Solicitação de férias cancelada com sucesso.',
+        data: result,
+      });
+    } catch (err: any) {
+      if (err instanceof VacationLifecycleError) {
+        return reply.status(err.statusCode).send({ success: false, code: err.code, error: err.message });
+      }
+      return reply.status(400).send({ success: false, error: err?.message || 'Erro ao cancelar solicitação.' });
     }
   });
 

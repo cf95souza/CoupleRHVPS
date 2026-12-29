@@ -50,6 +50,7 @@ import { SignaturePadModal, type SignatureCaptureData } from "../../components/d
 import { DocumentSigningService } from "../../services/documents/documentSigningService";
 import { DocumentComplianceService } from "../../services/documents/documentComplianceService";
 import { VacationReceiptService } from "../../services/vacations/vacationReceiptService";
+import { vacationService } from "../../services/vacationService";
 import { DocumentGeneratorService, type VacationReceiptSnapshot } from "../../services/documents/documentGeneratorService";
 import { LgpdPrivacyModal } from "../../components/security/LgpdPrivacyModal";
 import { PwaInstallPrompt } from "../../components/PwaInstallPrompt";
@@ -349,6 +350,7 @@ export default function EmployeePortal() {
   const [pending360Count, setPending360Count] = useState<number>(0);
 
   // Time Tracking (Portaria MTP 671 / CLT)
+  const [allowPortalTimePunch, setAllowPortalTimePunch] = useState<boolean>(true);
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   const [showPunchModal, setShowPunchModal] = useState(false);
   const [showTimeBankModal, setShowTimeBankModal] = useState(false);
@@ -505,6 +507,7 @@ export default function EmployeePortal() {
     try {
       const [
         profileRes,
+        portalMeRes,
         benefitsRes,
         payslipRes,
         vacationRes,
@@ -513,19 +516,45 @@ export default function EmployeePortal() {
         companyRes
       ] = await Promise.allSettled([
         supabase.rpc("get_employee_profile", { p_worker_id: workerId }),
+        apiClient.get<{ success: boolean; data: { worker: any; contract: any; allowPortalTimePunch?: boolean } }>('/api/v1/portal/me'),
         supabase.rpc("get_employee_benefits", { p_worker_id: workerId }),
         supabase.rpc("get_employee_payslips", { p_worker_id: workerId }),
         supabase.rpc("get_employee_vacation_balance", { p_worker_id: workerId }),
         supabase.rpc("get_worker_personal_documents", { p_worker_id: workerId }),
         supabase.rpc("get_worker_signatures", { p_worker_id: workerId }),
-        companyId ? supabase.from("companies").select("corporate_name, trade_name, cnpj").eq("id", companyId).maybeSingle() : Promise.resolve({ data: null, error: null } as any)
+        companyId ? supabase.from("companies").select("corporate_name, trade_name, cnpj, allow_portal_time_punch").eq("id", companyId).maybeSingle() : Promise.resolve({ data: null, error: null } as any)
       ]);
 
-      if (profileRes.status === "fulfilled" && !profileRes.value.error) {
+      const portalMeData =
+        portalMeRes.status === "fulfilled" && portalMeRes.value?.data
+          ? portalMeRes.value.data
+          : null;
+
+      let resolvedAllowPunch = true;
+      if (portalMeData && typeof portalMeData.allowPortalTimePunch === "boolean") {
+        resolvedAllowPunch = portalMeData.allowPortalTimePunch;
+      } else if (portalMeData?.contract && portalMeData.contract.allow_portal_time_punch !== undefined) {
+        resolvedAllowPunch = portalMeData.contract.allow_portal_time_punch !== false;
+      } else if (
+        companyRes.status === "fulfilled" &&
+        companyRes.value?.data &&
+        companyRes.value.data.allow_portal_time_punch !== undefined
+      ) {
+        resolvedAllowPunch = companyRes.value.data.allow_portal_time_punch !== false;
+      }
+      setAllowPortalTimePunch(resolvedAllowPunch);
+
+      if (profileRes.status === "fulfilled" && !profileRes.value.error && profileRes.value.data) {
         const prof = profileRes.value.data;
         setProfile(prof);
         if (prof?.contract?.id) {
           loadTimeTrackingData(prof.contract.id);
+        }
+      } else if (portalMeData?.worker) {
+        const mergedProfile = { ...portalMeData.worker, contract: portalMeData.contract };
+        setProfile(mergedProfile);
+        if (portalMeData.contract?.id) {
+          loadTimeTrackingData(portalMeData.contract.id);
         }
       }
       if (benefitsRes.status === "fulfilled" && !benefitsRes.value.error) {
@@ -537,6 +566,11 @@ export default function EmployeePortal() {
         setCompanyData({
           name: c.trade_name || c.corporate_name || "CoupleRH Empregador",
           cnpj: c.cnpj || "00.000.000/0001-00"
+        });
+      } else if (portalMeData?.contract?.company_name) {
+        setCompanyData({
+          name: portalMeData.contract.company_name || "CoupleRH Empregador",
+          cnpj: portalMeData.contract.company_cnpj || "00.000.000/0001-00"
         });
       } else if (profileRes.status === "fulfilled" && profileRes.value?.data?.contract?.company_name) {
         const ct = profileRes.value.data.contract;
@@ -1329,7 +1363,7 @@ export default function EmployeePortal() {
         ) : (
           <>
             {/* ━━━━ HERO: RELÓGIO DE PONTO PREMIUM (REP-P PORTARIA MTP 671) ━━━━ */}
-            {(() => {
+            {allowPortalTimePunch && (() => {
               const nextStep = getNextPunchStep(todayPunches.length);
               const hh = String(currentTime.getHours()).padStart(2, '0');
               const mm = String(currentTime.getMinutes()).padStart(2, '0');
@@ -1734,71 +1768,116 @@ export default function EmployeePortal() {
                                   {req.days_taken} dias solicitados
                                 </p>
                               </div>
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700">
-                                {req.leader_status === 'REJECTED_BY_LEADER'
-                                  ? 'Recusado pelo Líder'
-                                  : req.status === 'APPROVED_DP' || req.status === 'APPROVED' || req.status === 'PAID' || req.status === 'CALCULATED'
-                                    ? 'Aprovado'
-                                    : req.status === 'TAKEN'
-                                      ? 'Concluído'
-                                      : req.leader_status === 'PENDING_LEADER'
-                                        ? 'Aguard. Líder'
-                                        : 'Solicitado'}
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  req.status === 'CANCELLED'
+                                    ? 'bg-slate-100 text-slate-600'
+                                    : req.leader_status === 'REJECTED_BY_LEADER'
+                                      ? 'bg-rose-50 text-rose-700'
+                                      : 'bg-blue-50 text-blue-700'
+                                }`}
+                              >
+                                {req.status === 'CANCELLED'
+                                  ? 'Cancelado'
+                                  : req.leader_status === 'REJECTED_BY_LEADER'
+                                    ? 'Recusado pelo Líder'
+                                    : req.status === 'APPROVED_DP' || req.status === 'APPROVED' || req.status === 'PAID' || req.status === 'CALCULATED'
+                                      ? 'Aprovado'
+                                      : req.status === 'TAKEN'
+                                        ? 'Concluído'
+                                        : req.leader_status === 'PENDING_LEADER'
+                                          ? 'Aguard. Líder'
+                                          : 'Solicitado'}
                               </span>
                             </div>
 
+                            {req.status === 'CANCELLED' && req.cancellation_reason && (
+                              <p className="text-[11px] text-slate-500 mb-2">
+                                Motivo: {req.cancellation_reason}
+                              </p>
+                            )}
+
                             {/* Linha do Tempo de Aprovação (Colaborador -> Líder -> DP) */}
-                            <div className="grid grid-cols-3 gap-1.5 mb-3 pt-2 border-t border-slate-100 text-[10px] font-bold">
-                              <div className="flex items-center gap-1 text-emerald-700">
-                                <CheckCircle2 size={12} className="shrink-0" /> Solicitado
-                              </div>
-                              <div
-                                className={`flex items-center gap-1 ${
-                                  req.leader_status === 'REJECTED_BY_LEADER'
-                                    ? 'text-red-600'
+                            {req.status !== 'CANCELLED' && (
+                              <div className="grid grid-cols-3 gap-1.5 mb-3 pt-2 border-t border-slate-100 text-[10px] font-bold">
+                                <div className="flex items-center gap-1 text-emerald-700">
+                                  <CheckCircle2 size={12} className="shrink-0" /> Solicitado
+                                </div>
+                                <div
+                                  className={`flex items-center gap-1 ${
+                                    req.leader_status === 'REJECTED_BY_LEADER'
+                                      ? 'text-red-600'
+                                      : req.leader_status === 'APPROVED_BY_LEADER' ||
+                                          req.status === 'APPROVED' ||
+                                          req.status === 'CALCULATED' ||
+                                          req.status === 'PAID'
+                                        ? 'text-emerald-700'
+                                        : 'text-amber-600'
+                                  }`}
+                                >
+                                  <Clock size={12} className="shrink-0" />
+                                  {req.leader_status === 'REJECTED_BY_LEADER'
+                                    ? 'Recusado'
                                     : req.leader_status === 'APPROVED_BY_LEADER' ||
                                         req.status === 'APPROVED' ||
                                         req.status === 'CALCULATED' ||
                                         req.status === 'PAID'
-                                      ? 'text-emerald-700'
-                                      : 'text-amber-600'
-                                }`}
-                              >
-                                <Clock size={12} className="shrink-0" />
-                                {req.leader_status === 'REJECTED_BY_LEADER'
-                                  ? 'Recusado'
-                                  : req.leader_status === 'APPROVED_BY_LEADER' ||
-                                      req.status === 'APPROVED' ||
-                                      req.status === 'CALCULATED' ||
-                                      req.status === 'PAID'
-                                    ? 'Líder OK'
-                                    : 'Líder'}
-                              </div>
-                              <div
-                                className={`flex items-center gap-1 ${
-                                  req.status === 'CALCULATED' || req.status === 'PAID' || req.status === 'TAKEN'
-                                    ? 'text-emerald-700'
-                                    : 'text-slate-400'
-                                }`}
-                              >
-                                <Check size={12} className="shrink-0" /> DP / Folha
-                              </div>
-                            </div>
-                            
-                            <div className="mt-2">
-                              <button 
-                                onClick={() => {
-                                  setSelectedVacationReq(req);
-                                  setShowVacationDetailsModal(true);
-                                }}
-                                className="w-full flex items-center justify-between p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-colors group"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <FileText size={16} className="text-slate-400 group-hover:text-primary-600 transition-colors" />
-                                  Detalhes e Documentos
+                                      ? 'Líder OK'
+                                      : 'Líder'}
                                 </div>
-                                <ChevronRight size={16} className="text-slate-400 group-hover:text-primary-600 transition-colors" />
-                              </button>
+                                <div
+                                  className={`flex items-center gap-1 ${
+                                    req.status === 'CALCULATED' || req.status === 'PAID' || req.status === 'TAKEN'
+                                      ? 'text-emerald-700'
+                                      : 'text-slate-400'
+                                  }`}
+                                >
+                                  <Check size={12} className="shrink-0" /> DP / Folha
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="mt-2 space-y-2">
+                              {req.status !== 'CANCELLED' && (
+                                <button 
+                                  onClick={() => {
+                                    setSelectedVacationReq(req);
+                                    setShowVacationDetailsModal(true);
+                                  }}
+                                  className="w-full flex items-center justify-between p-2.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold transition-colors group"
+                                >
+                                  <div className="flex items-center gap-2">
+                                    <FileText size={16} className="text-slate-400 group-hover:text-primary-600 transition-colors" />
+                                    Detalhes e Documentos
+                                  </div>
+                                  <ChevronRight size={16} className="text-slate-400 group-hover:text-primary-600 transition-colors" />
+                                </button>
+                              )}
+
+                              {['REQUESTED', 'PENDING_MANAGER'].includes(req.status) && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const confirmed = await confirmDialog({
+                                      title: 'Cancelar solicitação de férias',
+                                      message: `Deseja cancelar sua solicitação de férias (${formatDate(req.start_date)} a ${formatDate(req.end_date)})?`,
+                                      confirmText: 'Sim, cancelar',
+                                      cancelText: 'Manter',
+                                    });
+                                    if (!confirmed) return;
+                                    try {
+                                      await vacationService.cancelPortalVacation(req.id);
+                                      toast.success('Solicitação de férias cancelada.');
+                                      await loadPortalData(auth.workerId);
+                                    } catch (err: any) {
+                                      toast.error(err?.message || 'Não foi possível cancelar a solicitação.');
+                                    }
+                                  }}
+                                  className="w-full flex items-center justify-center gap-1.5 p-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                                >
+                                  <X size={14} /> Cancelar Solicitação
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -2848,22 +2927,24 @@ export default function EmployeePortal() {
         </div>
       )}
 
-      {/* Modal Bater Ponto Mobile REP-P */}
-      <TimePunchModal
-        isOpen={showPunchModal}
-        onClose={() => setShowPunchModal(false)}
-        contractId={profile?.contract?.id || ''}
-        workerName={profile?.full_name || auth?.fullName || ''}
-        workerCpf={profile?.cpf || ''}
-        companyName={companyData.name}
-        companyCnpj={companyData.cnpj}
-        todayPunches={todayPunches}
-        onPunchSuccess={() => {
-          if (profile?.contract?.id) {
-            loadTimeTrackingData(profile.contract.id);
-          }
-        }}
-      />
+      {/* Modal Bater Ponto Mobile REP-P (somente se habilitado na empresa) */}
+      {allowPortalTimePunch && (
+        <TimePunchModal
+          isOpen={showPunchModal}
+          onClose={() => setShowPunchModal(false)}
+          contractId={profile?.contract?.id || ''}
+          workerName={profile?.full_name || auth?.fullName || ''}
+          workerCpf={profile?.cpf || ''}
+          companyName={companyData.name}
+          companyCnpj={companyData.cnpj}
+          todayPunches={todayPunches}
+          onPunchSuccess={() => {
+            if (profile?.contract?.id) {
+              loadTimeTrackingData(profile.contract.id);
+            }
+          }}
+        />
+      )}
 
       {/* Modal Banco de Horas */}
       <TimeBankModal

@@ -114,9 +114,10 @@ class PontoEnterpriseService {
 
   // PONTO-05: Portal do Colaborador 2.0
   public async fetchPortalWorkplaces() {
-    const res = await apiClient.get<{ success: boolean; data: { isTelework: boolean; workplaces: any[] } }>(
-      '/api/v1/portal/workplaces'
-    );
+    const res = await apiClient.get<{
+      success: boolean;
+      data: { isTelework: boolean; allowPortalTimePunch?: boolean; workplaces: any[] };
+    }>('/api/v1/portal/workplaces');
     return res.data;
   }
 

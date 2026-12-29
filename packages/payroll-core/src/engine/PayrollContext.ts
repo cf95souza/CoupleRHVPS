@@ -219,6 +219,17 @@ export interface GeneralLegalParameters {
   irrf_reduction_b?: number;
 }
 
+export interface ContractIncidences {
+  id?: string;
+  name?: string;
+  category?: string;
+  has_inss?: boolean;
+  has_fgts?: boolean;
+  has_irrf?: boolean;
+  has_13th?: boolean;
+  has_vacation?: boolean;
+}
+
 export interface PayrollContextData {
   competencia: string; 
   tipo_folha: string;
@@ -233,7 +244,7 @@ export interface PayrollContextData {
   is_apprentice?: boolean;
   rubricas: Rubric[];
   eventos: PayrollEvent[];
-  contract_incidences?: any;
+  contract_incidences?: ContractIncidences | ContractIncidences[] | null;
   inss_parameters?: InssBracket[];
   irrf_parameters?: IrrfBracket[];
   general_legal_parameters?: GeneralLegalParameters;
@@ -253,7 +264,7 @@ export class PayrollContext {
   salario_minimo: number;
   rubricas: Map<string, Rubric>;
   eventos: PayrollEvent[];
-  contract_incidences?: any;
+  contract_incidences?: ContractIncidences | null;
   inss_parameters?: InssBracket[];
   irrf_parameters?: IrrfBracket[];
   general_legal_parameters?: GeneralLegalParameters;
@@ -370,7 +381,10 @@ export class PayrollContext {
     this.esocial_category_code = data.esocial_category_code || '101';
     this.autonomous_service_type = data.autonomous_service_type || 'GENERAL';
     this.iss_rate = Number(data.iss_rate || 0);
-    this.contract_incidences = data.contract_incidences || null;
+    const rawIncidences = data.contract_incidences;
+    this.contract_incidences = Array.isArray(rawIncidences)
+      ? (rawIncidences[0] || null)
+      : (rawIncidences || null);
     this.inss_parameters = data.inss_parameters || [];
     this.irrf_parameters = data.irrf_parameters || [];
     this.general_legal_parameters = data.general_legal_parameters || {};

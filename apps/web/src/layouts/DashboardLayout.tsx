@@ -6,7 +6,7 @@ import {
   CalendarDays, FileText, ShieldCheck,
   Briefcase, Clock, Calculator, Activity, ShieldAlert,
   ChevronDown, ChevronUp, Menu, X, Check, GitBranch, GitFork, Landmark, MapPin, Watch, HelpCircle,
-  UploadCloud, Scale, FolderLock, Network, RefreshCw, ClipboardList, BarChart3, HeartHandshake
+  UploadCloud, Scale, FolderLock, Network, RefreshCw, ClipboardList, BarChart3, HeartHandshake, Crown
 } from 'lucide-react';
 import { useCompany } from '../contexts/CompanyContext';
 import { NotificationBell } from '../components/NotificationBell';
@@ -25,6 +25,7 @@ const NAV_SECTIONS: Array<{
   {
     label: 'Operações de DP',
     items: [
+      { to: '/portal-dono', icon: Crown, label: 'Portal do Dono', permission: 'view_owner_portal' },
       { to: '/dashboard', icon: LayoutDashboard, label: 'Painel Geral', permission: 'view_dashboard' },
       { to: '/colaboradores', icon: Users, label: 'Colaboradores & Admissão', permission: ['view_employees', 'manage_employees', 'manage_terminations'] },
       { to: '/organizacao', icon: Building2, label: 'Estrutura Organizacional', permission: ['manage_org_structure', 'manage_companies', 'manage_unions'] },

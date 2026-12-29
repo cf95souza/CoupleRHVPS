@@ -1,11 +1,35 @@
 import { useState, useEffect } from "react";
-import { Plus, Calendar, AlertCircle, FileText, CheckCircle2 } from "lucide-react";
+import { Plus, Calendar, AlertCircle, FileText, XCircle } from "lucide-react";
 import { supabase } from "../../../lib/apiClient";
-import { vacationService } from "../../../services/vacationService";
+import { vacationService, type CancelVacationResult } from "../../../services/vacationService";
 import { generateAvisoHTML, generateReciboHTML } from "../../../utils/vacationPrint";
 import VacationWizard from "../../Vacations/Wizard";
+import { CancelVacationModal } from "../../../components/vacations/CancelVacationModal";
 import { toast } from 'sonner';
 import { formatDate } from "../../../lib/dateUtils";
+
+const PERIOD_STATUS_LABEL: Record<string, string> = {
+  OPEN: "Adquirido",
+  ACQUIRED: "Adquirido",
+  IN_PROGRESS: "Em Andamento",
+  PARTIALLY_TAKEN: "Gozo Parcial",
+  CLOSED: "Concluído",
+  COMPLETED: "Concluído",
+  EXPIRED: "Vencido",
+  FORFEITED: "Perdido (Afastamento)",
+  DRAFT: "Rascunho",
+};
+
+const REQUEST_STATUS_LABEL: Record<string, string> = {
+  REQUESTED: "Solicitado",
+  PENDING_MANAGER: "Aguardando Líder",
+  APPROVED_MANAGER: "Aprovado pelo Líder",
+  REJECTED_MANAGER: "Recusado pelo Líder",
+  APPROVED: "Aprovado",
+  CALCULATED: "Calculado",
+  PAID: "Pago",
+  CANCELLED: "Cancelado",
+};
 
 interface VacationsTabProps {
   workerId: string | null;
@@ -18,6 +42,28 @@ export default function VacationsTab({ workerId, contract, workerData, onSaved }
   const [vestingPeriods, setVestingPeriods] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedPeriodId, setExpandedPeriodId] = useState<string | null>(null);
+  const [scheduleToCancel, setScheduleToCancel] = useState<any | null>(null);
+
+  const handleVacationCancelled = async (result: CancelVacationResult) => {
+    const parts = ["Férias canceladas com sucesso."];
+    if (result.restoredDays > 0) {
+      parts.push(`${result.restoredDays} dia(s) devolvido(s) ao saldo.`);
+    }
+    if (result.deletedVacationPayslips > 0) {
+      parts.push("Holerite em folha de férias aberta removido para recálculo.");
+    }
+    toast.success(parts.join(" "));
+    if (result.affectedMonthlyPeriods && result.affectedMonthlyPeriods.length > 0) {
+      const comps = result.affectedMonthlyPeriods
+        .map((m) => `${String(m.month).padStart(2, "0")}/${m.year}`)
+        .join(", ");
+      toast.warning(
+        `A folha mensal ${comps} já estava calculada com estas férias. Recalcule-a antes de fechar.`
+      );
+    }
+    await fetchVestingPeriods();
+    onSaved();
+  };
 
   useEffect(() => {
     if (contract?.id) {
@@ -208,32 +254,39 @@ export default function VacationsTab({ workerId, contract, workerData, onSaved }
         </div>
       ) : (
         <div className="grid gap-4">
-          {vestingPeriods.map((period) => (
+          {vestingPeriods.map((period) => {
+            const earned = Number(period.earned_days ?? period.days_accrued ?? 30);
+            const taken = Number(period.taken_days ?? period.days_taken ?? 0);
+            const lost = Number(period.lost_days ?? 0);
+            const balance = Math.max(0, earned - taken - lost);
+            const periodStatusLabel = PERIOD_STATUS_LABEL[period.status] || period.status;
+
+            return (
             <div key={period.id} className="card p-5 border-l-4 border-l-primary-500 hover:shadow-md transition-shadow">
               <div className="flex justify-between items-start">
                 <div>
                   <h3 className="font-semibold text-slate-800">
-                    Período Aquisitivo: {formatDate(period.start_date)} a {formatDate(period.end_date)}
+                    Período Aquisitivo: {formatDate(period.start_date || period.acquisition_start)} a {formatDate(period.end_date || period.acquisition_end)}
                   </h3>
                   <div className="flex gap-4 mt-2 text-sm text-slate-600">
                     <div>
-                      <span className="font-medium">Direito:</span> {period.earned_days} dias
+                      <span className="font-medium">Direito:</span> {earned} dias
                     </div>
                     <div>
-                      <span className="font-medium">Gozados:</span> {period.taken_days} dias
+                      <span className="font-medium">Gozados:</span> {taken} dias
                     </div>
                     <div>
-                      <span className="font-medium">Saldo:</span> {period.earned_days - period.taken_days - period.lost_days} dias
+                      <span className="font-medium">Saldo:</span> {balance} dias
                     </div>
                   </div>
                 </div>
                 <span className={`px-2.5 py-1 text-xs font-semibold rounded-full ${
-                  period.status === 'ACQUIRED' ? 'bg-green-100 text-green-700' :
+                  period.status === 'ACQUIRED' || period.status === 'OPEN' ? 'bg-green-100 text-green-700' :
                   period.status === 'IN_PROGRESS' ? 'bg-blue-100 text-blue-700' :
-                  period.status === 'COMPLETED' ? 'bg-slate-100 text-slate-700' :
+                  period.status === 'COMPLETED' || period.status === 'CLOSED' ? 'bg-slate-100 text-slate-700' :
                   'bg-yellow-100 text-yellow-700'
                 }`}>
-                  {period.status}
+                  {periodStatusLabel}
                 </span>
               </div>
               
@@ -242,43 +295,77 @@ export default function VacationsTab({ workerId, contract, workerData, onSaved }
                 {period.requests && period.requests.length > 0 && (
                   <div className="mb-4 space-y-3">
                     <h4 className="text-sm font-semibold text-slate-700 uppercase tracking-wider">Férias Programadas / Gozadas</h4>
-                    {period.requests.map((req: any) => (
-                      <div key={req.id} className="bg-slate-50 border border-slate-200 rounded-lg p-4 flex items-center justify-between">
+                    {period.requests.map((req: any) => {
+                      const isCancelled = req.status === 'CANCELLED';
+                      const reqDays = Number(req.days_taken ?? req.days_count ?? 0);
+                      const reqAbono = Number(req.cash_allowance_days ?? req.sell_days_count ?? 0);
+                      const reqLabel = REQUEST_STATUS_LABEL[req.status] || req.status;
+
+                      return (
+                      <div key={req.id} className={`border rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isCancelled ? 'bg-slate-50/70 border-slate-200 opacity-80' : 'bg-slate-50 border-slate-200'}`}>
                         <div>
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="font-semibold text-slate-800">
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
+                            <span className={`font-semibold ${isCancelled ? 'text-slate-500 line-through' : 'text-slate-800'}`}>
                               {formatDate(req.start_date)} a {formatDate(req.end_date)}
                             </span>
-                            <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-blue-100 text-blue-700 uppercase">
-                              {req.status}
+                            <span className={`px-2 py-0.5 text-[10px] font-bold rounded uppercase ${
+                              isCancelled
+                                ? 'bg-rose-100 text-rose-700'
+                                : ['APPROVED', 'CALCULATED', 'PAID'].includes(req.status)
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-blue-100 text-blue-700'
+                            }`}>
+                              {reqLabel}
                             </span>
                           </div>
-                          <div className="text-sm text-slate-600 flex gap-4">
-                            <span><strong className="font-medium text-slate-700">Gozo:</strong> {req.days_taken} dias</span>
-                            {req.cash_allowance_days > 0 && (
-                              <span><strong className="font-medium text-slate-700">Abono:</strong> {req.cash_allowance_days} dias</span>
+                          <div className="text-sm text-slate-600 flex flex-wrap gap-4">
+                            <span><strong className="font-medium text-slate-700">Gozo:</strong> {reqDays} dias</span>
+                            {reqAbono > 0 && (
+                              <span><strong className="font-medium text-slate-700">Abono:</strong> {reqAbono} dias</span>
                             )}
-                            {req.advance_13th_salary && (
+                            {(req.advance_13th_salary || req.wants_thirteenth_advance) && (
                               <span className="text-primary-600 font-medium">C/ Adiant. 13º</span>
                             )}
                           </div>
+                          {isCancelled && req.cancellation_reason && (
+                            <p className="text-xs text-rose-600 mt-1">
+                              Motivo do cancelamento: {req.cancellation_reason}
+                            </p>
+                          )}
                         </div>
-                        <div className="flex flex-col gap-2">
-                          <button 
-                            className="text-sm flex items-center gap-1.5 text-primary-600 hover:text-primary-700 font-medium transition-colors" 
-                            onClick={() => handlePrintDocument('AVISO', req, period)}
-                          >
-                            <FileText size={16} /> Ver Aviso
-                          </button>
-                          <button 
-                            className="text-sm flex items-center gap-1.5 text-primary-600 hover:text-primary-700 font-medium transition-colors" 
-                            onClick={() => handlePrintDocument('RECIBO', req, period)}
-                          >
-                            <FileText size={16} /> Ver Recibo
-                          </button>
+                        <div className="flex flex-wrap sm:flex-col items-end gap-2">
+                          {!isCancelled && (
+                            <>
+                              <button 
+                                className="text-sm flex items-center gap-1.5 text-primary-600 hover:text-primary-700 font-medium transition-colors cursor-pointer" 
+                                onClick={() => handlePrintDocument('AVISO', { ...req, days_taken: reqDays, cash_allowance_days: reqAbono }, period)}
+                              >
+                                <FileText size={16} /> Ver Aviso
+                              </button>
+                              <button 
+                                className="text-sm flex items-center gap-1.5 text-primary-600 hover:text-primary-700 font-medium transition-colors cursor-pointer" 
+                                onClick={() => handlePrintDocument('RECIBO', { ...req, days_taken: reqDays, cash_allowance_days: reqAbono }, period)}
+                              >
+                                <FileText size={16} /> Ver Recibo
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setScheduleToCancel({
+                                  ...req,
+                                  days_taken: reqDays,
+                                  cash_allowance_days: reqAbono,
+                                  employeeName: workerData?.people?.social_name || workerData?.people?.full_name || 'Colaborador',
+                                })}
+                                className="text-xs flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold transition-colors cursor-pointer"
+                              >
+                                <XCircle size={14} /> Cancelar Férias
+                              </button>
+                            </>
+                          )}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
@@ -293,15 +380,16 @@ export default function VacationsTab({ workerId, contract, workerData, onSaved }
                       onSaved={() => {
                         setExpandedPeriodId(null);
                         fetchVestingPeriods();
+                        onSaved();
                       }}
                       onCancel={() => setExpandedPeriodId(null)}
                     />
                   </div>
                 ) : (
-                  (period.earned_days - period.taken_days - period.lost_days > 0) && (
+                  (balance > 0) && (
                     <button 
                       onClick={() => setExpandedPeriodId(period.id)}
-                      className="text-sm font-medium text-primary-600 hover:text-primary-700 flex items-center gap-1"
+                      className="text-sm font-medium text-primary-600 hover:text-primary-700 flex items-center gap-1 cursor-pointer"
                     >
                       <Plus size={16} />
                       Agendar Férias
@@ -310,9 +398,17 @@ export default function VacationsTab({ workerId, contract, workerData, onSaved }
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
+
+      <CancelVacationModal
+        isOpen={Boolean(scheduleToCancel)}
+        schedule={scheduleToCancel}
+        onClose={() => setScheduleToCancel(null)}
+        onCancelled={handleVacationCancelled}
+      />
     </div>
   );
 }

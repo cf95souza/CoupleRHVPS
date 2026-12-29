@@ -2,6 +2,10 @@ import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { authenticate, requireAnyPermission, requirePermission } from '../auth/authMiddleware.js';
 import { StorageService } from '../../shared/storage/StorageService.js';
+import {
+  cancelVacationSchedule,
+  ensureVacationBalanceDeducted,
+} from '../vacations/vacationLifecycleService.js';
 
 const decisionSchema = z.object({
   decision: z.enum(['APPROVE', 'REJECT']),
@@ -279,14 +283,23 @@ export const approvalRoutes: FastifyPluginAsync = async (app) => {
             if (found.length === 0) return { code: 'NOT_FOUND' as const };
             if (!found[0].allowed) return { code: 'FORBIDDEN_SCOPE' as const };
 
-            const nextVacStatus = decision === 'APPROVE' ? 'APPROVED' : 'CANCELLED';
+            if (decision === 'REJECT') {
+              const cancelled = await cancelVacationSchedule(client, {
+                tenantId,
+                scheduleId: id,
+                reason: notes || 'Solicitação recusada pelo DP.',
+              });
+              return { code: 'OK' as const, row: cancelled.schedule };
+            }
+
+            await ensureVacationBalanceDeducted(client, id, tenantId);
             const { rows: upVac } = await client.query(
               `UPDATE public.vacation_schedules
-               SET status = $1,
+               SET status = 'APPROVED',
                    updated_at = NOW()
-               WHERE id = $2::uuid
+               WHERE id = $1::uuid
                RETURNING *;`,
-              [nextVacStatus, id]
+              [id]
             );
             return { code: 'OK' as const, row: upVac[0] };
           }

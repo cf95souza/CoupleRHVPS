@@ -1,14 +1,17 @@
 import { useState, useEffect } from "react";
-import { Save, Loader2, AlertCircle } from "lucide-react";
+import { Save, Loader2, AlertCircle, ExternalLink, Clock } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { supabase } from "../../../lib/apiClient";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useCompany } from "../../../contexts/CompanyContext";
 
 export default function PersonalDataTab({ workerId, initialData, onSaved }: any) {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { selectedCompanyId } = useCompany();
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [duplicateWorker, setDuplicateWorker] = useState<{ id: string; full_name: string } | null>(null);
 
   const [formData, setFormData] = useState({
     full_name: "",
@@ -26,7 +29,8 @@ export default function PersonalDataTab({ workerId, initialData, onSaved }: any)
     state: "",
     country: "Brasil",
     reference_point: "",
-    residence_type: ""
+    residence_type: "",
+    requires_time_punch: true
   });
 
   useEffect(() => {
@@ -47,7 +51,8 @@ export default function PersonalDataTab({ workerId, initialData, onSaved }: any)
         state: initialData.state || "",
         country: initialData.country || "Brasil",
         reference_point: initialData.reference_point || "",
-        residence_type: initialData.residence_type || ""
+        residence_type: initialData.residence_type || "",
+        requires_time_punch: initialData.requires_time_punch !== false
       });
     }
   }, [initialData]);
@@ -59,43 +64,43 @@ export default function PersonalDataTab({ workerId, initialData, onSaved }: any)
       return;
     }
     
+    const cpfDigits = formData.cpf.replace(/\D/g, "");
+    if (cpfDigits.length !== 11) {
+      setErrorMsg("CPF inválido. Informe os 11 dígitos do CPF.");
+      return;
+    }
+
     setErrorMsg("");
+    setDuplicateWorker(null);
     setLoading(true);
 
     try {
-      const { data: tenantData } = await supabase
-        .from("tenant_users")
-        .select("tenant_id")
-        .eq("user_id", user.id)
-        .single();
-
-      if (!tenantData) throw new Error("Tenant não encontrado");
-
-      let finalPersonId = initialData?.id;
-
-      // Se for novo, criar a Pessoa primeiro
-      if (!workerId) {
-        // 1. Inserir Pessoa
-        const personPayload = {
-          tenant_id: tenantData.tenant_id,
-          ...formData,
-          birth_date: formData.birth_date || null
-        };
-        
-        const { data: personObj, error: personError } = await supabase
-          .from("people")
-          .insert([personPayload])
-          .select("id")
+      let tenantId = (user as any).tenant_id;
+      if (!tenantId) {
+        const { data: tenantData } = await supabase
+          .from("tenant_users")
+          .select("tenant_id")
+          .eq("user_id", user.id)
           .single();
-          
-        if (personError) throw personError;
-        finalPersonId = personObj.id;
+        tenantId = tenantData?.tenant_id;
+      }
 
-        // 2. Criar o vínculo Worker (Empregado da empresa)
+      if (!tenantId) throw new Error("Tenant não encontrado");
+
+      const targetWorkerId = workerId || initialData?.id;
+      const normalizedPayload = {
+        ...formData,
+        cpf: cpfDigits,
+        state: formData.state ? formData.state.trim().toUpperCase().slice(0, 2) : "",
+        birth_date: formData.birth_date || null
+      };
+
+      // Novo modelo unificado (v2.0): workers já contém os dados da pessoa e exige company_id na política RLS
+      if (!targetWorkerId) {
         const workerPayload = {
-          tenant_id: tenantData.tenant_id,
+          tenant_id: tenantId,
           company_id: selectedCompanyId,
-          person_id: finalPersonId
+          ...normalizedPayload
         };
 
         const { data: workerObj, error: workerError } = await supabase
@@ -108,27 +113,38 @@ export default function PersonalDataTab({ workerId, initialData, onSaved }: any)
 
         onSaved(workerObj.id); // Avisa o Profile que temos um novo worker
       } else {
-        // Se já existe, apenas atualiza a Pessoa
-        const updatePayload = {
-          ...formData,
-          birth_date: formData.birth_date || null
-        };
         const { error } = await supabase
-          .from("people")
-          .update(updatePayload)
-          .eq("id", finalPersonId);
+          .from("workers")
+          .update(normalizedPayload)
+          .eq("id", targetWorkerId);
           
         if (error) throw error;
-        onSaved(workerId); // Mantém no mesmo
+        onSaved(targetWorkerId); // Mantém no mesmo
       }
 
     } catch (err: any) {
       console.error("Erro ao salvar dados pessoais:", err);
+      const errMsg = String(err?.message || "");
       // Tratamento para CPF duplicado (violação da constraint unique)
-      if (err.code === '23505' && err.message.includes('cpf')) {
-        setErrorMsg("Já existe uma pessoa cadastrada com este CPF neste sistema.");
+      if (err?.code === '23505' || (errMsg.toLowerCase().includes('cpf') && errMsg.toLowerCase().includes('duplicate'))) {
+        const cleanCpf = formData.cpf.replace(/\D/g, "");
+        try {
+          const { data: existing } = await supabase
+            .from("workers")
+            .select("id, full_name")
+            .eq("cpf", cleanCpf)
+            .maybeSingle();
+          if (existing?.id) {
+            setDuplicateWorker({ id: existing.id, full_name: existing.full_name || "Colaborador" });
+            setErrorMsg(`Já existe um colaborador cadastrado com este CPF neste sistema (${existing.full_name}). Abra o cadastro existente para continuar ou vincular contrato.`);
+          } else {
+            setErrorMsg("Já existe uma pessoa cadastrada com este CPF neste sistema (em outra empresa/filial da organização).");
+          }
+        } catch {
+          setErrorMsg("Já existe uma pessoa cadastrada com este CPF neste sistema.");
+        }
       } else {
-        setErrorMsg(err.message || "Ocorreu um erro ao salvar os dados.");
+        setErrorMsg(errMsg || "Ocorreu um erro ao salvar os dados.");
       }
     } finally {
       setLoading(false);
@@ -138,9 +154,21 @@ export default function PersonalDataTab({ workerId, initialData, onSaved }: any)
   return (
     <form onSubmit={handleSubmit} className="space-y-8">
       {errorMsg && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex items-start gap-3">
-          <AlertCircle className="text-red-500 mt-0.5" size={18} />
-          <p className="text-sm text-red-700">{errorMsg}</p>
+        <div className="p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="text-red-500 mt-0.5 shrink-0" size={18} />
+            <p className="text-sm text-red-700">{errorMsg}</p>
+          </div>
+          {duplicateWorker && (
+            <button
+              type="button"
+              onClick={() => navigate(`/funcionarios/${duplicateWorker.id}`)}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-600 text-white text-xs font-semibold rounded-lg hover:bg-red-700 transition-colors"
+            >
+              <ExternalLink size={14} />
+              <span>Abrir cadastro de {duplicateWorker.full_name}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -213,6 +241,48 @@ export default function PersonalDataTab({ workerId, initialData, onSaved }: any)
               onChange={(e) => setFormData({ ...formData, birth_date: e.target.value })}
             />
           </div>
+        </div>
+      </div>
+
+      {/* Controle de Ponto Eletrônico */}
+      <div className="card p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className={`p-2.5 rounded-lg border shrink-0 ${formData.requires_time_punch ? 'bg-primary-50 text-primary-600 border-primary-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+              <Clock size={20} />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-800">Controle de Ponto Eletrônico</h2>
+              <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                {formData.requires_time_punch
+                  ? "Ativo: o colaborador realiza marcação de ponto e compõe espelhos, cartões e alertas de inconsistência."
+                  : "Dispensado (ex.: PJ, sócio ou Art. 62 CLT): oculta o relógio de ponto no Portal do Colaborador e não gera faltas ou marcações no ponto."}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={formData.requires_time_punch}
+            onClick={() => setFormData({ ...formData, requires_time_punch: !formData.requires_time_punch })}
+            className="inline-flex items-center gap-3 shrink-0 cursor-pointer select-none"
+          >
+            <span className={`text-xs font-semibold ${formData.requires_time_punch ? 'text-primary-700' : 'text-slate-500'}`}>
+              {formData.requires_time_punch ? 'Bate ponto' : 'Não bate ponto'}
+            </span>
+            <span
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                formData.requires_time_punch ? 'bg-primary-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  formData.requires_time_punch ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </span>
+          </button>
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { ArrowLeft, Check, CalendarDays, Save, Search, AlertCircle, Loader2 } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { supabase } from "../../lib/apiClient";
+import { supabase, apiClient } from "../../lib/apiClient";
 import { vacationService } from "../../services/vacationService";
 import { useCompany } from "../../contexts/CompanyContext";
 import { formatDate } from "../../lib/dateUtils";
@@ -113,78 +113,58 @@ export default function VacationWizard({ inline = false, preselectedPeriodId, on
       const [y, m, d] = startDate.split('-').map(Number);
       // Data fim = startDate + dias gozados - 1
       const dateEnd = new Date(Date.UTC(y, m - 1, d + actualDaysTaken - 1));
+      const endDateStr = dateEnd.toISOString().split("T")[0];
 
-      const { error: requestError } = await supabase
-        .from("vacation_requests")
-        .insert({
-          tenant_id: tenantData.tenant_id,
-          vesting_period_id: selectedPeriod.id,
-          start_date: startDate,
-          end_date: dateEnd.toISOString().split("T")[0],
-          days_taken: actualDaysTaken,
-          cash_allowance_days: abono,
-          status: "APPROVED", // Fluxo de aprovação explícito antes do cálculo de férias
-        });
+      // Programa via API REST oficial (valida CLT Art. 130/134/143 e atualiza saldo atomicamente)
+      const scheduleRes = await apiClient.post<{ success: boolean; data?: any; error?: string }>(
+        '/api/v1/vacations/schedules',
+        {
+          contractId: selectedPeriod.contract_id,
+          vacationPeriodId: selectedPeriod.id,
+          startDate,
+          endDate: endDateStr,
+          daysCount: actualDaysTaken,
+          sellDaysCount: abono,
+          wantsThirteenthAdvance: false,
+          initialStatus: 'APPROVED',
+        }
+      );
 
-      if (requestError) throw requestError;
-
-      // Update vesting period
-      const newTaken = selectedPeriod.taken_days + actualDaysTaken + abono;
-      const newStatus =
-        newTaken >= selectedPeriod.earned_days
-          ? "COMPLETED"
-          : "PARTIALLY_TAKEN";
-
-      const { error: updateError } = await supabase
-        .from("vacation_vesting_periods")
-        .update({
-          taken_days: newTaken,
-          status: newStatus,
-        })
-        .eq("id", selectedPeriod.id);
-
-      if (updateError) throw updateError;
+      if (!scheduleRes?.success || !scheduleRes.data) {
+        throw new Error(scheduleRes?.error || 'Erro ao programar férias.');
+      }
+      const createdScheduleId = scheduleRes.data.id;
 
       // Gerar Recibo de Férias
       if (generateReceipt) {
         const fMonth = m;
         const fYear = y;
-
-        // 1. Busca ou cria o período VACATION do mês
-        let { data: vPeriod } = await supabase
-          .from('payroll_periods')
-          .select('id')
-          .eq('tenant_id', tenantData.tenant_id)
-          .eq('company_id', selectedCompanyId)
-          .eq('type', 'VACATION')
-          .eq('month', fMonth)
-          .eq('year', fYear)
-          .single();
-
-        if (!vPeriod) {
-          const payDate = new Date(Date.UTC(y, m - 1, d - 2));
-          const { data: newVPeriod, error: pError } = await supabase
-            .from('payroll_periods')
-            .insert({
-              tenant_id: tenantData.tenant_id,
-              company_id: selectedCompanyId,
-              month: fMonth,
-              year: fYear,
-              type: 'VACATION',
-              payment_date: payDate.toISOString().split('T')[0], // 2 dias antes
-              status: 'DRAFT'
-            })
-            .select('id')
-            .single();
-            
-          if (pError) throw pError;
-          vPeriod = newVPeriod;
+        const targetCompanyId = selectedPeriod.employment_contracts?.company_id || selectedCompanyId;
+        if (!targetCompanyId) {
+          throw new Error('Empresa não identificada para gerar a folha de férias.');
         }
 
-        // 2. Aciona o Motor de Folha
+        const payDate = new Date(Date.UTC(y, m - 1, d - 2));
+        const periodRes = await apiClient.post<{ success: boolean; data?: { id: string }; error?: string }>(
+          '/api/v1/payroll/periods',
+          {
+            company_id: targetCompanyId,
+            month: fMonth,
+            year: fYear,
+            type: 'VACATION',
+            payment_date: payDate.toISOString().split('T')[0],
+            irrf_regime: 'CASH',
+          }
+        );
+
+        if (!periodRes?.success || !periodRes.data?.id) {
+          throw new Error(periodRes?.error || 'Erro ao criar competência de férias.');
+        }
+
+        // Aciona o Motor de Folha para o contrato
         const { error: invokeError } = await supabase.functions.invoke('payroll-engine', {
           body: {
-            period_id: vPeriod.id,
+            period_id: periodRes.data.id,
             contract_id: selectedPeriod.contract_id
           }
         });
@@ -200,10 +180,11 @@ export default function VacationWizard({ inline = false, preselectedPeriodId, on
             tenant_id: tenantData.tenant_id,
             worker_id: workerId,
             title: `Aviso de Férias - ${formatDate(startDate)}`,
-            status: 'PENDING_SIGNATURE',
+            status: 'PENDING',
             requires_employee_signature: true,
             document_type: 'VACATION_NOTICE',
             metadata: {
+              vacationScheduleId: createdScheduleId,
               vacationDays: actualDaysTaken,
               sellDays,
               startDate,
@@ -218,10 +199,11 @@ export default function VacationWizard({ inline = false, preselectedPeriodId, on
             tenant_id: tenantData.tenant_id,
             worker_id: workerId,
             title: `Recibo de Férias - ${formatDate(startDate)}`,
-            status: 'PENDING_SIGNATURE',
+            status: 'PENDING',
             requires_employee_signature: true,
             document_type: 'VACATION_RECEIPT',
             metadata: {
+              vacationScheduleId: createdScheduleId,
               vacationDays: actualDaysTaken,
               sellDays,
               startDate,

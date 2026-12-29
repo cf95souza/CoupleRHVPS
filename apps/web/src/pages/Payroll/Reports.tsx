@@ -13,6 +13,7 @@ import {
   Receipt
 } from "lucide-react";
 import { supabase } from "../../lib/apiClient";
+import { useCompany } from "../../contexts/CompanyContext";
 import { formatPayrollPeriodOption, formatPayrollPeriodType } from "../../utils/payrollLabels";
 import { formatDate } from "../../lib/dateUtils";
 import jsPDF from "jspdf";
@@ -21,6 +22,7 @@ import { PayrollComparisonModal } from "../../components/payroll/PayrollComparis
 import { PayrollObligationsModal } from "../../components/payroll/PayrollObligationsModal";
 
 export default function PayrollReports() {
+  const { selectedCompanyId } = useCompany();
   const [loading, setLoading] = useState(true);
   const [periods, setPeriods] = useState<any[]>([]);
   const [selectedPeriod, setSelectedPeriod] = useState<string>("");
@@ -31,15 +33,24 @@ export default function PayrollReports() {
 
   useEffect(() => {
     fetchPeriods();
-  }, []);
+  }, [selectedCompanyId]);
 
   useEffect(() => {
     if (selectedPeriod) {
       fetchReportData(selectedPeriod);
+    } else {
+      setReportData(null);
+      setDetailedPayslips([]);
     }
   }, [selectedPeriod]);
 
   const fetchPeriods = async () => {
+    setLoading(true);
+    setPeriods([]);
+    setSelectedPeriod("");
+    setReportData(null);
+    setDetailedPayslips([]);
+
     const { data: userData } = await supabase.auth.getUser();
     if (!userData.user) {
       setLoading(false);
@@ -53,13 +64,19 @@ export default function PayrollReports() {
       .single();
 
     if (tenantData) {
-      const { data } = await supabase
+      let query = supabase
         .from("payroll_periods")
         .select("*")
         .eq("tenant_id", tenantData.tenant_id)
         .eq("status", "CLOSED")
         .order("year", { ascending: false })
         .order("month", { ascending: false });
+
+      if (selectedCompanyId) {
+        query = query.eq("company_id", selectedCompanyId);
+      }
+
+      const { data } = await query;
 
       if (data && data.length > 0) {
         setPeriods(data);
@@ -206,7 +223,7 @@ export default function PayrollReports() {
     // Pegar a primeira empresa encontrada nos recibos (assumindo que todos são da mesma empresa no filtro atual)
     const company = detailedPayslips[0]?.employment_contracts?.companies;
     const empresaNome = company?.corporate_name || "EMPRESA NÃO IDENTIFICADA";
-    const empresaCNPJ = company?.cnpj || "00.000.000/0000-00";
+    const empresaCNPJ = company?.cnpj ? formatCNPJ(company.cnpj) : "00.000.000/0000-00";
 
     // Header Global
     doc.setFontSize(8);
@@ -430,7 +447,7 @@ export default function PayrollReports() {
         agencia,
         conta,
         worker?.account_type || "-",
-        worker?.pix_key ? `${worker.pix_type}: ${worker.pix_key}` : "-",
+        worker?.pix_key ? (worker.pix_type ? `${worker.pix_type}: ${worker.pix_key}` : worker.pix_key) : "-",
         formatCurrency(Number(p.net_salary))
       ];
       tableRows.push(rowData);

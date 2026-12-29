@@ -173,6 +173,7 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
 
   const [workplaces, setWorkplaces] = useState<AllowedWorkplaceConfig[]>([]);
   const [isTelework, setIsTelework] = useState(false);
+  const [portalPunchDisabled, setPortalPunchDisabled] = useState(false);
   const [geofenceResult, setGeofenceResult] = useState<AntiSpoofingGeoResult | null>(null);
   const [geofenceLoading, setGeofenceLoading] = useState(true);
 
@@ -237,6 +238,7 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
     ])
       .then(([wpRes, consents, offlineQueue, freshToday]) => {
         if (!mounted) return;
+        setPortalPunchDisabled(wpRes?.allowPortalTimePunch === false);
         setIsTelework(Boolean(wpRes?.isTelework));
         setWorkplaces(
           (wpRes?.workplaces || []).map((w: any) => ({
@@ -322,6 +324,10 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
   const handleRegisterPunch = async () => {
     if (!contractId) {
       toast.error('Contrato de trabalho não identificado.');
+      return;
+    }
+    if (portalPunchDisabled) {
+      toast.error('A marcação de ponto eletrônico pelo portal está desabilitada para esta empresa.');
       return;
     }
 
@@ -670,12 +676,19 @@ export const TimePunchModal: React.FC<TimePunchModalProps> = ({
               )}
 
               {/* Botão Principal Único (Sem seleção manual de tipo) */}
+              {portalPunchDisabled && (
+                <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-2xl text-xs font-semibold text-rose-800 flex items-center gap-2">
+                  <ShieldAlert size={16} className="shrink-0 text-rose-600" />
+                  <span>A marcação de ponto pelo Portal do Colaborador está desabilitada para esta empresa.</span>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={handleRegisterPunch}
-                disabled={loading || blocked || waiting}
+                disabled={loading || blocked || waiting || portalPunchDisabled}
                 className={`w-full py-4 px-5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2.5 transition-all active:scale-[0.98] ${
-                  blocked
+                  blocked || portalPunchDisabled
                     ? 'bg-rose-100 text-rose-700 border border-rose-200 cursor-not-allowed'
                     : waiting
                     ? 'bg-slate-200 text-slate-500 cursor-wait'

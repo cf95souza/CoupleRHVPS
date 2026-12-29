@@ -14,6 +14,7 @@ export interface TenantUserDetails {
   full_name: string;
   email: string;
   scope_mode?: 'ALL' | 'RESTRICTED' | 'OWN_TEAM' | 'SELF_ONLY';
+  company_ids?: string[];
   is_active: boolean;
   created_at: string;
 }
@@ -33,6 +34,7 @@ export interface UpdateUserAccessPayload {
   role_id: string | null;
   worker_id: string | null;
   scope_mode?: 'ALL' | 'RESTRICTED' | 'OWN_TEAM' | 'SELF_ONLY';
+  company_ids?: string[];
   is_active: boolean;
 }
 export const UpdateUserAccessPayload = {} as const;
@@ -46,10 +48,11 @@ export function resolveRoleEnum(roleNameOrSlug?: string): UserRole {
 
   const validRoles: UserRole[] = [
     'system_admin', 'tenant_admin', 'dp_analyst', 'manager', 
-    'accountant', 'auditor', 'employee', 'sst_specialist'
+    'accountant', 'auditor', 'employee', 'sst_specialist', 'company_owner'
   ];
   if (validRoles.includes(lower as UserRole)) return lower as UserRole;
 
+  if (lower.includes('dono') || lower.includes('propriet') || lower.includes('sócio') || lower.includes('socio') || lower.includes('owner')) return 'company_owner';
   if (lower.includes('global') || lower.includes('sistema') || lower.includes('system')) return 'system_admin';
   if (lower.includes('administrador') || lower.includes('admin')) return 'tenant_admin';
   if (lower.includes('analista') || lower.includes('dp')) return 'dp_analyst';
@@ -84,6 +87,7 @@ export const UserManagementService = {
           full_name: u.full_name || 'Usuário do Sistema',
           email: u.email || 'E-mail não informado',
           scope_mode: u.scope_mode || 'ALL',
+          company_ids: Array.isArray(u.company_ids) ? u.company_ids : [],
           is_active: u.is_active !== false,
           created_at: u.created_at,
         }));
@@ -203,8 +207,26 @@ export const UserManagementService = {
     }
   },
 
+  async fetchUserScopes(tenantUserId: string): Promise<{
+    scope_mode: 'ALL' | 'RESTRICTED' | 'OWN_TEAM' | 'SELF_ONLY';
+    scopes: Array<{
+      scope_type: 'COMPANY' | 'ESTABLISHMENT' | 'DEPARTMENT' | 'SECTOR' | 'COST_CENTER' | 'WORKPLACE' | 'TEAM';
+      scope_target_id: string;
+      can_view_salary?: boolean;
+      can_view_medical?: boolean;
+    }>;
+  }> {
+    const res = await apiClient.get<{ success: boolean; data: any }>(
+      `/api/v1/users/tenant-access/${tenantUserId}/scopes`
+    );
+    return {
+      scope_mode: (res.data?.scope_mode || 'ALL') as 'ALL' | 'RESTRICTED' | 'OWN_TEAM' | 'SELF_ONLY',
+      scopes: Array.isArray(res.data?.scopes) ? res.data.scopes : [],
+    };
+  },
+
   /**
-   * Atualiza permissões, papel (padrão ou customizado), escopo, status ativo e colaborador vinculado do usuário
+   * Atualiza permissões, papel (padrão ou customizado), escopo, empresas autorizadas, status ativo e colaborador vinculado do usuário
    */
   async updateUserAccess(payload: UpdateUserAccessPayload): Promise<void> {
     try {
@@ -215,10 +237,41 @@ export const UserManagementService = {
         scopeMode: payload.scope_mode || 'ALL',
         isActive: payload.is_active,
       });
+
+      if (payload.company_ids !== undefined) {
+        const scopes =
+          payload.scope_mode === 'RESTRICTED'
+            ? Array.from(new Set(payload.company_ids)).map((companyId) => ({
+                scopeType: 'COMPANY',
+                scopeTargetId: companyId,
+                canViewSalary: true,
+                canViewMedical: true,
+              }))
+            : [];
+
+        await apiClient.put(`/api/v1/users/tenant-access/${payload.tenant_user_id}/scopes`, {
+          scopeMode: payload.scope_mode || 'ALL',
+          scopes,
+        });
+      }
     } catch (err) {
       console.error("Erro ao atualizar acesso do usuário:", err);
       throw err;
     }
+  },
+
+  async updateUserProfile(
+    tenantUserId: string,
+    payload: { full_name: string; email: string }
+  ): Promise<{ tenant_user_id: string; user_id: string; full_name: string; email: string }> {
+    const res = await apiClient.patch<{
+      success: boolean;
+      data: { tenant_user_id: string; user_id: string; full_name: string; email: string };
+    }>(`/api/v1/users/tenant-access/${tenantUserId}/profile`, {
+      full_name: payload.full_name,
+      email: payload.email,
+    });
+    return res.data;
   },
 
   /**

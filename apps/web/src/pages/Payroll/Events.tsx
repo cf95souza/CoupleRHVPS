@@ -214,8 +214,8 @@ export default function () {
         rubric_name: e.payroll_rubrics?.name || "-",
         rubric_type: e.payroll_rubrics?.type || "EARNING",
         reference_value: 0,
-        quantity: e.quantity,
-        calculated_amount: e.amount,
+        quantity: Number(e.quantity) || 0,
+        calculated_amount: Number(e.amount) || 0,
         origin: 'MANUAL',
         notes: e.reference || "",
       }));
@@ -502,7 +502,7 @@ export default function () {
                             evt.rubric_type === 'EARNING' ? 'text-emerald-600' :
                             evt.rubric_type === 'DEDUCTION' ? 'text-rose-600' : 'text-slate-600'
                           }`}>
-                            {evt.calculated_amount > 0 ? `R$ ${evt.calculated_amount.toFixed(2)}` : '-'}
+                            {Number(evt.calculated_amount) > 0 ? `R$ ${Number(evt.calculated_amount).toFixed(2)}` : '-'}
                           </span>
                         </td>
                         <td className="px-6 py-4 text-right">

@@ -8,13 +8,17 @@ import {
   Loader2,
   CalendarSync,
   FileText,
+  XCircle,
+  RotateCcw,
+  Check,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "../../lib/apiClient";
+import { apiClient } from "../../lib/apiClient";
 import { formatDate } from "../../lib/dateUtils";
-import { vacationService } from "../../services/vacationService";
+import { vacationService, type CancelVacationResult } from "../../services/vacationService";
 import { useCompany } from "../../contexts/CompanyContext";
-import { Pagination } from "../../components/Pagination";
+import { useAuth } from "../../contexts/AuthContext";
+import { CancelVacationModal } from "../../components/vacations/CancelVacationModal";
 import { toast } from 'sonner';
 
 interface VacationVesting {
@@ -36,11 +40,15 @@ interface VacationVesting {
 
 interface VacationRequest {
   id: string;
+  vesting_period_id?: string;
+  vacation_period_id?: string;
   start_date: string;
   end_date: string;
   days_taken: number;
   cash_allowance_days: number;
   status: string;
+  cancellation_reason?: string | null;
+  cancelled_at?: string | null;
   vacation_vesting_periods: {
     employment_contracts: {
       workers: {
@@ -55,14 +63,19 @@ interface VacationRequest {
 export default function VacationsList() {
   const navigate = useNavigate();
   const { selectedCompanyId } = useCompany();
+  const { hasPermission } = useAuth();
+  const canManageVacations = hasPermission("manage_vacations");
   const [searchTerm, setSearchTerm] = useState("");
   const [vacations, setVacations] = useState<VacationVesting[]>([]);
   const [requests, setRequests] = useState<VacationRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [requestFilter, setRequestFilter] = useState<"ALL" | "ACTIVE" | "CANCELLED">("ALL");
+  const [scheduleToCancel, setScheduleToCancel] = useState<(VacationRequest & { employeeName?: string }) | null>(null);
+  const [approvingId, setApprovingId] = useState<string | null>(null);
 
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(10);
+  const [pageSize] = useState(10);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -95,56 +108,18 @@ export default function VacationsList() {
   const generateVestingPeriods = async () => {
     setGenerating(true);
     try {
-      const { data: userData } = await supabase.auth.getUser();
-      const { data: tenantData } = await supabase
-        .from("tenant_users")
-        .select("tenant_id")
-        .eq("user_id", userData.user?.id)
-        .single();
-
-      if (!tenantData) throw new Error("Tenant não encontrado");
-
-      const { data: contracts } = await supabase
-        .from("employment_contracts")
-        .select("id, admission_date")
-        .eq("tenant_id", tenantData.tenant_id)
-        .eq("status", "ACTIVE");
-
-      let count = 0;
-      if (contracts) {
-        for (const contract of contracts) {
-          const { data: existing } = await supabase
-            .from("vacation_vesting_periods")
-            .select("id")
-            .eq("contract_id", contract.id);
-
-          if (!existing || existing.length === 0) {
-            const start = new Date(contract.admission_date);
-            const end = new Date(start);
-            end.setFullYear(end.getFullYear() + 1);
-
-            const concStart = new Date(end);
-            const concEnd = new Date(end);
-            concEnd.setFullYear(concEnd.getFullYear() + 1);
-
-            await supabase.from("vacation_vesting_periods").insert({
-              tenant_id: tenantData.tenant_id,
-              contract_id: contract.id,
-              start_date: start.toISOString().split("T")[0],
-              end_date: end.toISOString().split("T")[0],
-              concessive_start_date: concStart.toISOString().split("T")[0],
-              concessive_end_date: concEnd.toISOString().split("T")[0],
-              earned_days: 30,
-              status: "ACQUIRED",
-            });
-            count++;
-          }
-        }
+      const response = await apiClient.post<{ success: boolean; generatedCount: number; error?: string }>(
+        "/api/v1/vacations/periods/generate",
+        { companyId: selectedCompanyId || undefined }
+      );
+      if (!response.success) {
+        throw new Error(response.error || "Falha ao gerar períodos aquisitivos.");
       }
-      toast.error(
+      const count = response.generatedCount ?? 0;
+      toast.success(
         `Processamento concluído. ${count} novos períodos aquisitivos gerados.`,
       );
-      fetchVacations();
+      await fetchVacations();
     } catch (e: any) {
       console.error(e);
       toast.error(`Erro ao gerar períodos: ${e.message}`);
@@ -161,6 +136,7 @@ export default function VacationsList() {
             <Clock size={12} /> Em Andamento
           </span>
         );
+      case "OPEN":
       case "ACQUIRED":
         return (
           <span className="badge-success">
@@ -173,6 +149,7 @@ export default function VacationsList() {
             <Clock size={12} /> Gozo Parcial
           </span>
         );
+      case "CLOSED":
       case "COMPLETED":
         return <span className="badge-neutral">Concluído</span>;
       case "EXPIRED":
@@ -187,16 +164,86 @@ export default function VacationsList() {
             <Clock size={12} /> Solicitado
           </span>
         );
+      case "PENDING_MANAGER":
+        return (
+          <span className="badge-warning">
+            <Clock size={12} /> Aguard. Líder
+          </span>
+        );
       case "APPROVED_MANAGER":
+        return (
+          <span className="badge-info">
+            <CheckCircle size={12} /> Aprov. Líder
+          </span>
+        );
+      case "APPROVED":
       case "APPROVED_DP":
         return (
           <span className="badge-success">
             <CheckCircle size={12} /> Aprovado
           </span>
         );
+      case "CALCULATED":
+        return (
+          <span className="badge-success">
+            <CheckCircle size={12} /> Calculado
+          </span>
+        );
+      case "PAID":
+        return (
+          <span className="badge-success">
+            <CheckCircle size={12} /> Pago
+          </span>
+        );
+      case "REJECTED_MANAGER":
+        return (
+          <span className="badge-danger">
+            <XCircle size={12} /> Recusado
+          </span>
+        );
+      case "CANCELLED":
+        return (
+          <span className="badge-danger">
+            <XCircle size={12} /> Cancelado
+          </span>
+        );
       default:
         return <span className="badge-neutral">{status}</span>;
     }
+  };
+
+  const handleApproveSchedule = async (scheduleId: string) => {
+    setApprovingId(scheduleId);
+    try {
+      await vacationService.updateScheduleStatus(scheduleId, "APPROVED");
+      toast.success("Férias aprovadas com sucesso.");
+      await fetchVacations();
+    } catch (e: any) {
+      toast.error(e?.message || "Erro ao aprovar férias.");
+    } finally {
+      setApprovingId(null);
+    }
+  };
+
+  const handleVacationCancelled = async (result: CancelVacationResult) => {
+    const parts: string[] = ["Férias canceladas com sucesso."];
+    if (result.restoredDays > 0) {
+      parts.push(`${result.restoredDays} dia(s) devolvido(s) ao período aquisitivo.`);
+    }
+    if (result.deletedVacationPayslips > 0) {
+      parts.push("Holerite da folha de férias aberta removido para permitir novo cálculo.");
+    }
+    toast.success(parts.join(" "));
+
+    if (result.affectedMonthlyPeriods && result.affectedMonthlyPeriods.length > 0) {
+      const comps = result.affectedMonthlyPeriods
+        .map((m) => `${String(m.month).padStart(2, "0")}/${m.year}`)
+        .join(", ");
+      toast.warning(
+        `Atenção: a(s) folha(s) mensal(is) ${comps} já havia(m) sido calculada(s) com estas férias. Recalcule-a(s) antes de fechar.`
+      );
+    }
+    await fetchVacations();
   };
 
   const filteredVacations = vacations.filter((vac) => {
@@ -206,7 +253,6 @@ export default function VacationsList() {
     return name.toLowerCase().includes(searchTerm.toLowerCase());
   });
 
-  const totalPages = Math.ceil(filteredVacations.length / pageSize);
   const paginatedVacations = filteredVacations.slice(
     (currentPage - 1) * pageSize,
     currentPage * pageSize
@@ -215,6 +261,8 @@ export default function VacationsList() {
   const filteredRequests = requests.filter((req) => {
     const contract = req.vacation_vesting_periods?.employment_contracts as any;
     if (selectedCompanyId && contract?.company_id !== selectedCompanyId) return false;
+    if (requestFilter === "ACTIVE" && req.status === "CANCELLED") return false;
+    if (requestFilter === "CANCELLED" && req.status !== "CANCELLED") return false;
     const name = contract?.workers?.people?.full_name || "";
     return name.toLowerCase().includes(searchTerm.toLowerCase());
   });
@@ -269,7 +317,7 @@ export default function VacationsList() {
         </button>
       </div>
 
-      <div className="panel p-4 border-b-0 rounded-b-none">
+      <div className="panel p-4 border-b-0 rounded-b-none flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative w-full md:w-96">
           <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
             <Search className="h-4 w-4 text-slate-400" />
@@ -282,6 +330,31 @@ export default function VacationsList() {
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
+
+        {activeTab === "programadas" && (
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg self-start sm:self-auto">
+            {(
+              [
+                { id: "ALL", label: "Todas" },
+                { id: "ACTIVE", label: "Ativas" },
+                { id: "CANCELLED", label: "Canceladas" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setRequestFilter(opt.id)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  requestFilter === opt.id
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="panel rounded-t-none overflow-x-auto shadow-sm min-h-[300px]">
@@ -301,6 +374,7 @@ export default function VacationsList() {
                 <th className="px-6 py-4">Dias de Gozo</th>
                 <th className="px-6 py-4">Data de Início</th>
                 <th className="px-6 py-4">Data de Retorno</th>
+                {canManageVacations && <th className="px-6 py-4 text-right">Ações</th>}
               </tr>
             )}
           </thead>
@@ -308,7 +382,7 @@ export default function VacationsList() {
             {loading ? (
               <tr>
                 <td
-                  colSpan={5}
+                  colSpan={canManageVacations ? 6 : 5}
                   className="px-6 py-12 text-center text-slate-500"
                 >
                   <Loader2 className="w-8 h-8 animate-spin mx-auto text-primary-500 mb-2" />
@@ -400,25 +474,41 @@ export default function VacationsList() {
                 const name =
                   req.vacation_vesting_periods?.employment_contracts?.workers
                     ?.people?.full_name || "Desconhecido";
-                // To fix timezone issues just extract date string
                 const getLocal = (d: string) => formatDate(d);
+                const isCancelled = req.status === "CANCELLED";
+                const canApprove = ["REQUESTED", "PENDING_MANAGER", "APPROVED_MANAGER"].includes(req.status);
+                const periodId = req.vesting_period_id || req.vacation_period_id;
+
                 return (
                   <tr
                     key={req.id}
-                    className="hover:bg-slate-50 transition-colors group"
+                    className={`transition-colors group ${
+                      isCancelled ? "bg-slate-50/70 opacity-80" : "hover:bg-slate-50"
+                    }`}
                   >
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600 font-bold border border-emerald-100 uppercase">
+                        <div
+                          className={`w-10 h-10 rounded-lg flex items-center justify-center font-bold border uppercase shrink-0 ${
+                            isCancelled
+                              ? "bg-slate-100 text-slate-500 border-slate-200"
+                              : "bg-emerald-50 text-emerald-600 border-emerald-100"
+                          }`}
+                        >
                           {name.charAt(0)}
                         </div>
-                        <div>
-                          <p className="font-bold text-slate-900 font-display">
+                        <div className="min-w-0">
+                          <p className={`font-bold font-display ${isCancelled ? "text-slate-500 line-through" : "text-slate-900"}`}>
                             {name}
                           </p>
                           {req.cash_allowance_days > 0 && (
-                            <p className="text-[10px] uppercase tracking-widest text-amber-600 mt-1 font-bold">
-                              Vendeu 10 dias (Abono)
+                            <p className="text-[10px] uppercase tracking-widest text-amber-600 mt-0.5 font-bold">
+                              Vendeu {req.cash_allowance_days} dias (Abono)
+                            </p>
+                          )}
+                          {isCancelled && req.cancellation_reason && (
+                            <p className="text-xs text-rose-600 mt-0.5 truncate max-w-xs" title={req.cancellation_reason}>
+                              Motivo: {req.cancellation_reason}
                             </p>
                           )}
                         </div>
@@ -440,6 +530,48 @@ export default function VacationsList() {
                         {getLocal(req.end_date)}
                       </span>
                     </td>
+                    {canManageVacations && (
+                      <td className="px-6 py-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {canApprove && (
+                            <button
+                              type="button"
+                              onClick={() => handleApproveSchedule(req.id)}
+                              disabled={approvingId === req.id}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors cursor-pointer"
+                            >
+                              {approvingId === req.id ? (
+                                <Loader2 size={13} className="animate-spin" />
+                              ) : (
+                                <Check size={13} />
+                              )}
+                              Aprovar
+                            </button>
+                          )}
+                          {!isCancelled ? (
+                            <button
+                              type="button"
+                              onClick={() => setScheduleToCancel({ ...req, employeeName: name })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer"
+                            >
+                              <XCircle size={13} />
+                              Cancelar Férias
+                            </button>
+                          ) : (
+                            periodId && (
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/ferias/novo?periodId=${periodId}`)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold text-primary-700 bg-primary-50 hover:bg-primary-100 border border-primary-200 transition-colors cursor-pointer"
+                              >
+                                <RotateCcw size={13} />
+                                Reprogramar
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 );
               })
@@ -447,6 +579,13 @@ export default function VacationsList() {
           </tbody>
         </table>
       </div>
+
+      <CancelVacationModal
+        isOpen={Boolean(scheduleToCancel)}
+        schedule={scheduleToCancel}
+        onClose={() => setScheduleToCancel(null)}
+        onCancelled={handleVacationCancelled}
+      />
     </div>
   );
 }

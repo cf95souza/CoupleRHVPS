@@ -88,6 +88,10 @@ export interface UnifiedTerminationInput {
   dependents?: FamilyAllowanceDependentInput[];
   employeeRegime?: string | null;
   hasInssIncidence?: boolean;
+  hasFgtsIncidence?: boolean;
+  hasIrrfIncidence?: boolean;
+  has13thRight?: boolean;
+  hasVacationRight?: boolean;
   isApprentice?: boolean;
   fgtsBalancePrior?: number;
   inssParameters: InssBracket[];
@@ -462,9 +466,15 @@ export class TerminationOrchestrator {
     }
 
     // 6. 13º Salário Proporcional + 13º Projetado (inclusive Dez -> Jan)
+    const hasInssIncidence = input.hasInssIncidence !== false;
+    const hasFgtsIncidence = input.hasFgtsIncidence !== false;
+    const hasIrrfIncidence = input.hasIrrfIncidence !== false;
+    const has13thRight = input.has13thRight !== false;
+    const hasVacationRight = input.hasVacationRight !== false;
+
     let decimoAvos = 0;
     let decimoAvisoAvos = 0;
-    if (direitoDecimoProporcional) {
+    if (direitoDecimoProporcional && has13thRight) {
       const avosCalc = calculateThirteenthAvosWithProjection(
         input.admissionDate,
         input.resignationDate,
@@ -482,7 +492,7 @@ export class TerminationOrchestrator {
     let feriasDobroDias = 0;
     let feriasDobroValor = 0;
 
-    for (const vp of input.vacationPeriods || []) {
+    for (const vp of hasVacationRight ? (input.vacationPeriods || []) : []) {
       if (vp.lost_by_leave || vp.status === 'FORFEITED' || vp.status === 'CLOSED') continue;
       if (vp.acquisition_end <= input.resignationDate && vp.days_remaining > 0) {
         const accruedByAbsences = VacationEnterpriseCalculator.calculateAccruedDaysByAbsences(
@@ -504,7 +514,7 @@ export class TerminationOrchestrator {
     }
 
     let feriasAvos = 0;
-    if (direitoFeriasProporcionais) {
+    if (direitoFeriasProporcionais && hasVacationRight) {
       feriasAvos = calculateProportionalVacationAvos(input.admissionDate, dataProjetada);
     }
     const feriasProporcionaisValor = round2((remuneracaoBase / 12) * feriasAvos * proportionalRightsFactor);
@@ -556,23 +566,30 @@ export class TerminationOrchestrator {
       salarioFamiliaValor = familyEvalRes.totalAmount;
     }
 
-    // 11. Tributação (INSS e IRRF sem dupla dedução, 13º exclusivo)
-    const baseInssSaldo = addMoney(saldoSalarioValor, quitacaoBancoHorasValor);
-    const inssSaldoValor = INSSCalculator.calculate(baseInssSaldo, input.inssParameters).value;
+    // 11. Tributação (INSS, IRRF e FGTS guiados exclusivamente pelas flags do tipo de contrato)
+    const rawBaseInssSaldo = addMoney(saldoSalarioValor, quitacaoBancoHorasValor);
+    const baseInssSaldo = hasInssIncidence ? rawBaseInssSaldo : 0;
+    const inssSaldoValor = hasInssIncidence
+      ? INSSCalculator.calculate(baseInssSaldo, input.inssParameters).value
+      : 0;
 
     const totalDecimoTributavel = addMoney(decimoValor, decimoAvisoValor);
-    const inssDecimoValor = INSSCalculator.calculate(totalDecimoTributavel, input.inssParameters).value;
+    const inssDecimoValor = hasInssIncidence && totalDecimoTributavel > 0
+      ? INSSCalculator.calculate(totalDecimoTributavel, input.inssParameters).value
+      : 0;
 
-    const irrfSaldoResult = IRRFCalculator.calculate(
-      baseInssSaldo,
-      inssSaldoValor,
-      dependents,
-      input.irrfParameters,
-      input.generalLegalParameters
-    );
+    const irrfSaldoResult = hasIrrfIncidence
+      ? IRRFCalculator.calculate(
+          rawBaseInssSaldo,
+          inssSaldoValor,
+          dependents,
+          input.irrfParameters,
+          input.generalLegalParameters
+        )
+      : { value: 0, legalBase: 0, reductionAmount: 0, usedSimplified: false, grossIncome: 0 };
 
     const irrfDecimoResult =
-      totalDecimoTributavel > 0
+      hasIrrfIncidence && totalDecimoTributavel > 0
         ? IRRFCalculator.calculate(
             totalDecimoTributavel,
             inssDecimoValor,
@@ -582,16 +599,23 @@ export class TerminationOrchestrator {
           )
         : { value: 0, legalBase: 0, reductionAmount: 0, usedSimplified: false, grossIncome: 0 };
 
-    // 12. FGTS e Multa Rescisória (sobre saldo real)
+    // 12. FGTS e Multa Rescisória (sobre saldo real, respeitando hasFgtsIncidence)
     const fgtsStd = input.generalLegalParameters.fgts_standard_aliquot;
     const fgtsApp = input.generalLegalParameters.fgts_apprentice_aliquot;
 
-    const fgtsMes = FGTSCalculator.calculate(baseInssSaldo, isApprentice, fgtsStd, fgtsApp).value;
-    const fgtsAviso = FGTSCalculator.calculate(avisoIndenizadoValor, isApprentice, fgtsStd, fgtsApp).value;
-    const fgtsDecimo = FGTSCalculator.calculate(totalDecimoTributavel, isApprentice, fgtsStd, fgtsApp).value;
+    const fgtsMes = hasFgtsIncidence
+      ? FGTSCalculator.calculate(rawBaseInssSaldo, isApprentice, fgtsStd, fgtsApp).value
+      : 0;
+    const fgtsAviso = hasFgtsIncidence
+      ? FGTSCalculator.calculate(avisoIndenizadoValor, isApprentice, fgtsStd, fgtsApp).value
+      : 0;
+    const fgtsDecimo = hasFgtsIncidence
+      ? FGTSCalculator.calculate(totalDecimoTributavel, isApprentice, fgtsStd, fgtsApp).value
+      : 0;
 
-    const saldoPriorReal =
-      input.fgtsBalancePrior !== undefined
+    const saldoPriorReal = !hasFgtsIncidence
+      ? 0
+      : input.fgtsBalancePrior !== undefined
         ? Number(input.fgtsBalancePrior)
         : FGTSCalculator.calculate(
             round2(remuneracaoBase * (totalWorkedDays / 30)),
@@ -600,8 +624,8 @@ export class TerminationOrchestrator {
             fgtsApp
           ).value;
 
-    const baseMulta = sumMoney([saldoPriorReal, fgtsMes, fgtsAviso, fgtsDecimo]);
-    const multaFGTS = multiplyMoney(baseMulta, percentualMultaFGTS);
+    const baseMulta = hasFgtsIncidence ? sumMoney([saldoPriorReal, fgtsMes, fgtsAviso, fgtsDecimo]) : 0;
+    const multaFGTS = hasFgtsIncidence ? multiplyMoney(baseMulta, percentualMultaFGTS) : 0;
 
     // 13. Teto de Descontos Não Tributários (CLT Art. 477 §5º: máx 1 remuneração mensal)
     const proventosTotal = sumMoney([
@@ -719,14 +743,16 @@ export class TerminationOrchestrator {
       engine_version: input.engineVersion || '2.2.0',
     }));
 
-    const baseFgtsTotal = sumMoney([baseInssSaldo, avisoIndenizadoValor, totalDecimoTributavel]);
+    const baseFgtsTotal = hasFgtsIncidence
+      ? sumMoney([rawBaseInssSaldo, avisoIndenizadoValor, totalDecimoTributavel])
+      : 0;
     const payslip: RawCalculatedPayslip = {
       contract_id: input.contractId,
       total_earnings: proventosTotal,
       total_deductions: descontosTotal,
       net_salary: liquido,
-      base_inss: addMoney(baseInssSaldo, totalDecimoTributavel),
-      base_irrf: irrfSaldoResult.legalBase,
+      base_inss: hasInssIncidence ? addMoney(baseInssSaldo, totalDecimoTributavel) : 0,
+      base_irrf: hasIrrfIncidence ? irrfSaldoResult.legalBase : 0,
       base_fgts: baseFgtsTotal,
       fgts_month: totalFgtsRescisao,
       inss_employee: addMoney(inssSaldoValor, inssDecimoValor),

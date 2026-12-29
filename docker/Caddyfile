@@ -5,6 +5,9 @@
 {
     email {$ACME_EMAIL:contatocoupletech@gmail.com}
     admin off
+    servers {
+        protocols h1 h2
+    }
 }
 
 {$APP_DOMAIN:localhost} {
@@ -21,11 +24,12 @@
         Referrer-Policy "strict-origin-when-cross-origin"
         Permissions-Policy "camera=(), microphone=(), payment=()"
         -Server
+        -Alt-Svc
     }
 
-    # Cache Control: Bloquear cache no index.html e version.json para atualizações instantâneas
+    # Cache Control: Bloquear cache no index.html, version.json e sw.js para atualizações instantâneas
     @noCache {
-        path /index.html /version.json
+        path /index.html /version.json /sw.js
     }
     header @noCache Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
 

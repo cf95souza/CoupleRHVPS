@@ -634,10 +634,25 @@ export const apiClient = {
         const periods = payload?.periods || [];
         const schedules = payload?.schedules || [];
         return {
-          data: periods.map((p: any) => ({
-            ...p,
-            schedules,
-          })),
+          data: periods.map((p: any) => {
+            const periodSchedules = schedules
+              .filter((s: any) => (s.vacation_period_id || s.vesting_period_id) === p.id)
+              .map((s: any) => ({
+                ...s,
+                days_taken: Number(s.days_taken ?? s.days_count ?? 0),
+                cash_allowance_days: Number(s.cash_allowance_days ?? s.sell_days_count ?? 0),
+              }));
+            return {
+              ...p,
+              start_date: p.start_date || p.acquisition_start,
+              end_date: p.end_date || p.acquisition_end,
+              concessive_end_date: p.concessive_end_date || p.concessive_end,
+              days_earned: Number(p.days_earned ?? p.days_accrued ?? p.earned_days ?? 30),
+              days_taken: Number(p.days_taken ?? p.taken_days ?? 0),
+              schedules: periodSchedules,
+              requests: periodSchedules,
+            };
+          }),
           error: null,
         };
       }

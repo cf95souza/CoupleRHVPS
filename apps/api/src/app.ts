@@ -37,10 +37,13 @@ import { dhoOrgRoutes } from './modules/dho/dhoOrgRoutes.js';
 import { dhoEvaluationRoutes } from './modules/dho/dhoEvaluationRoutes.js';
 import { dhoEngagementRoutes } from './modules/dho/dhoEngagementRoutes.js';
 import { leaderPortalRoutes } from './modules/dho/leaderPortalRoutes.js';
+import { ownerRoutes } from './modules/owner/ownerRoutes.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({
     logger: pinoLoggerConfig,
+    trustProxy: true,
+    bodyLimit: 5 * 1024 * 1024, // 5 MB para suportar lotes AFD e payloads corporativos
   });
 
   // CORS parametrizado via variaveis de ambiente (zero hardcodes)
@@ -62,8 +65,9 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   // Protecao contra forca bruta / rate limit (RFC 6585)
+  // Rotas sensíveis de auth definem limites estritos próprios em authRoutes.ts
   await app.register(rateLimit, {
-    max: 100,
+    max: 600,
     timeWindow: '1 minute',
   });
 
@@ -159,6 +163,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(dhoEvaluationRoutes, { prefix: '/api/v1/dho' });
   await app.register(dhoEngagementRoutes, { prefix: '/api/v1/dho/engagement' });
   await app.register(leaderPortalRoutes, { prefix: '/api/v1/leader' });
+  await app.register(ownerRoutes, { prefix: '/api/v1/owner' });
 
   return app;
 }

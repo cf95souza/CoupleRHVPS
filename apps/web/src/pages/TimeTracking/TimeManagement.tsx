@@ -62,6 +62,7 @@ import { TimeBankExpirationAlertsModal } from '../../components/timeTracking/Tim
 import { TimeBankAgreementModal } from '../../components/timeTracking/TimeBankAgreementModal';
 import { PunchAuditMapModal } from '../../components/timeTracking/PunchAuditMapModal';
 import { pontoEnterpriseService, type PunchAuditRecord } from '../../services/timeTracking/pontoEnterpriseService';
+import { TimeJustificationService, type TimeJustificationRecord } from '../../services/timeTracking/timeJustificationService';
 import { confirmDialog } from '../../components/ConfirmDialogProvider';
 import { promptDialog } from '../../components/PromptDialogProvider';
 
@@ -119,7 +120,10 @@ export default function TimeManagement() {
   const [manualPunchTime, setManualPunchTime] = useState('08:00');
   const [manualPunchType, setManualPunchType] = useState<'IN' | 'OUT' | 'BREAK_START' | 'BREAK_END'>('IN');
   const [manualPunchReason, setManualPunchReason] = useState('');
+  const [manualPunchJustificationId, setManualPunchJustificationId] = useState<string | null>(null);
   const [savingManualPunch, setSavingManualPunch] = useState(false);
+
+  const [justificationsCatalog, setJustificationsCatalog] = useState<TimeJustificationRecord[]>([]);
 
   // Estados da Auditoria GPS & Anti-Spoofing (PONTO-02)
   const [auditPunches, setAuditPunches] = useState<PunchAuditRecord[]>([]);
@@ -160,6 +164,7 @@ export default function TimeManagement() {
   const [abonoModalOpen, setAbonoModalOpen] = useState(false);
   const [abonoDate, setAbonoDate] = useState('');
   const [abonoType, setAbonoType] = useState('Atestado Médico (Art. 473 CLT)');
+  const [abonoJustificationId, setAbonoJustificationId] = useState<string | null>(null);
   const [abonoReason, setAbonoReason] = useState('');
   const [savingAbono, setSavingAbono] = useState(false);
 
@@ -248,7 +253,8 @@ export default function TimeManagement() {
         loadDailySummaries(tenantData.tenant_id),
         loadPendingApprovals(tenantData.tenant_id),
         loadWorkers(tenantData.tenant_id),
-        loadExpirationAlerts(tenantData.tenant_id)
+        loadExpirationAlerts(tenantData.tenant_id),
+        loadJustifications()
       ]);
     } catch (err: any) {
       console.error('Erro ao carregar dados de gestão de ponto:', err);
@@ -257,6 +263,28 @@ export default function TimeManagement() {
       setLoading(false);
     }
   };
+
+  const loadJustifications = async () => {
+    try {
+      const list = await TimeJustificationService.list({
+        companyId: selectedCompanyId || undefined,
+      });
+      setJustificationsCatalog(list);
+    } catch {
+      setJustificationsCatalog([]);
+    }
+  };
+
+  const manualPunchJustifications = justificationsCatalog.filter(
+    (j) => j.is_active && (j.category === 'MANUAL_PUNCH' || j.category === 'BOTH')
+  );
+  const abonoJustifications = justificationsCatalog.filter(
+    (j) => j.is_active && (j.category === 'ABONO' || j.category === 'BOTH')
+  );
+  const selectedAbonoSpec =
+    abonoJustifications.find((j) => j.id === abonoJustificationId) ||
+    abonoJustifications.find((j) => j.name === abonoType) ||
+    null;
 
   const loadExpirationAlerts = async (tenantId: string) => {
     try {
@@ -276,17 +304,35 @@ export default function TimeManagement() {
     }
   };
 
-  const loadWorkers = async (tenantId: string) => {
+  const parseCompetence = (ym: string) => {
+    const [y, m] = ym.split('-').map(Number);
+    return y && m ? { year: y, month: m } : undefined;
+  };
+
+  const loadWorkers = async (tenantId: string, ym: string = selectedYearMonth) => {
     try {
-      const list = await TimeManagementService.fetchWorkersForTimeManagement(tenantId, selectedCompanyId || undefined);
+      const list = await TimeManagementService.fetchWorkersForTimeManagement(
+        tenantId,
+        selectedCompanyId || undefined,
+        parseCompetence(ym)
+      );
       setWorkersList(list);
       if (list.length > 0) {
         setSelectedWorkerId((prev) => (prev && list.some(w => w.worker_id === prev) ? prev : list[0].worker_id));
+      } else {
+        setSelectedWorkerId('');
+        setMonthlyTimesheet(null);
       }
     } catch (err: any) {
       console.error('Erro ao carregar colaboradores para ponto:', err);
     }
   };
+
+  useEffect(() => {
+    if (currentTenantId && selectedYearMonth) {
+      loadWorkers(currentTenantId, selectedYearMonth);
+    }
+  }, [selectedYearMonth]);
 
   useEffect(() => {
     if (currentTenantId && selectedWorkerId && selectedYearMonth) {
@@ -326,6 +372,7 @@ export default function TimeManagement() {
     setManualPunchTime('12:00');
     setManualPunchType('IN');
     setManualPunchReason('');
+    setManualPunchJustificationId(null);
     setManualPunchModalOpen(true);
   };
 
@@ -353,6 +400,7 @@ export default function TimeManagement() {
         time: manualPunchTime,
         entryType: manualPunchType,
         reason: manualPunchReason.trim(),
+        justificationId: manualPunchJustificationId,
         userName: 'Operador DP'
       });
       toast.success(`Marcação de ponto incluída com sucesso para ${activeWorker?.full_name || 'o colaborador'}!`);
@@ -405,16 +453,19 @@ export default function TimeManagement() {
   };
 
   const handleOpenAbonoModal = (dateStr: string) => {
+    const first = abonoJustifications[0] || null;
     setAbonoDate(dateStr);
-    setAbonoType('Atestado Médico (Art. 473 CLT)');
-    setAbonoReason('');
+    setAbonoJustificationId(first?.id || null);
+    setAbonoType(first?.name || 'Atestado Médico (Art. 473 CLT)');
+    setAbonoReason(first?.description || '');
     setAbonoModalOpen(true);
   };
 
   const handleSaveAbono = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentTenantId || !selectedWorkerId || !abonoDate) return;
-    if (!abonoReason.trim()) {
+    const requiresNotes = selectedAbonoSpec ? selectedAbonoSpec.requires_notes : true;
+    if (requiresNotes && !abonoReason.trim()) {
       toast.error('Informe a justificativa do abono.');
       return;
     }
@@ -426,11 +477,13 @@ export default function TimeManagement() {
 
       await TimeManagementService.saveDayAbono({
         tenantId: currentTenantId,
+        companyId: selectedCompanyId || undefined,
         contractId: activeWorker.contract_id,
         workerId: selectedWorkerId,
         date: abonoDate,
         abonoType,
-        reason: abonoReason.trim()
+        justificationId: selectedAbonoSpec?.id || abonoJustificationId,
+        reason: abonoReason.trim() || abonoType
       });
       toast.success('Abono registrado com sucesso!');
       setAbonoModalOpen(false);
@@ -2974,39 +3027,41 @@ e comprova a idoneidade jurídica do controle de jornada por REP-P.
                   <label className="text-xs font-bold text-slate-600 uppercase tracking-wider">
                     Justificativa Legal / Motivo *
                   </label>
-                  <span className="text-[11px] text-slate-400">Clique para preenchimento rápido</span>
+                  <a
+                    href="/ponto?tab=justificativas"
+                    className="text-[11px] font-medium text-primary-600 hover:text-primary-700 hover:underline"
+                  >
+                    Gerenciar motivos
+                  </a>
                 </div>
 
-                {/* Atalhos de Motivos Frequentes (Falta de energia, esquecimento, etc) */}
+                {/* Atalhos Dinâmicos Cadastrados por Empresa */}
                 <div className="flex flex-wrap gap-1.5 mb-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setManualPunchReason('Queda de energia no estabelecimento / Relógio parou de funcionar')}
-                    className="px-2.5 py-1 text-xs bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg font-medium transition cursor-pointer flex items-center gap-1 shadow-2xs"
-                  >
-                    ⚡ Queda de energia / Relógio parou
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setManualPunchReason('Esquecimento do registro de ponto pelo colaborador')}
-                    className="px-2.5 py-1 text-xs bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg font-medium transition cursor-pointer shadow-2xs"
-                  >
-                    ⏰ Esquecimento do colaborador
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setManualPunchReason('Inconsistência técnica no coletor / Biometria não reconhecida')}
-                    className="px-2.5 py-1 text-xs bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg font-medium transition cursor-pointer shadow-2xs"
-                  >
-                    📟 Falha técnica no coletor REP
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setManualPunchReason('Serviço externo autorizado / Trabalho fora da sede')}
-                    className="px-2.5 py-1 text-xs bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg font-medium transition cursor-pointer shadow-2xs"
-                  >
-                    🚗 Serviço externo autorizado
-                  </button>
+                  {manualPunchJustifications.map((item) => {
+                    const isSelected = manualPunchJustificationId === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setManualPunchJustificationId(item.id);
+                          setManualPunchReason(item.description || item.name);
+                        }}
+                        className={`px-2.5 py-1 text-xs rounded-lg font-medium transition cursor-pointer shadow-2xs border ${
+                          isSelected
+                            ? 'bg-primary-600 text-white border-primary-600'
+                            : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {item.code ? `[${item.code}] ` : ''}{item.name}
+                      </button>
+                    );
+                  })}
+                  {manualPunchJustifications.length === 0 && (
+                    <span className="text-xs text-slate-400">
+                      Nenhuma justificativa de marcação ativa — digite o motivo abaixo ou cadastre na aba Justificativas.
+                    </span>
+                  )}
                 </div>
 
                 <textarea
@@ -3278,32 +3333,64 @@ e comprova a idoneidade jurídica do controle de jornada por REP-P.
               </div>
 
               <div>
-                <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1">
-                  Enquadramento Legal / Tipo de Abono *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-600 uppercase tracking-wider">
+                    Enquadramento Legal / Tipo de Abono *
+                  </label>
+                  <a
+                    href="/ponto?tab=justificativas"
+                    className="text-[11px] font-medium text-indigo-600 hover:text-indigo-700 hover:underline"
+                  >
+                    Gerenciar justificativas
+                  </a>
+                </div>
                 <select
-                  value={abonoType}
-                  onChange={(e) => setAbonoType(e.target.value)}
+                  value={abonoJustificationId || abonoType}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const found = abonoJustifications.find((j) => j.id === val || j.name === val);
+                    if (found) {
+                      const prevDesc = selectedAbonoSpec?.description || '';
+                      setAbonoJustificationId(found.id);
+                      setAbonoType(found.name);
+                      if (!abonoReason.trim() || abonoReason === prevDesc) {
+                        setAbonoReason(found.description || '');
+                      }
+                    } else {
+                      setAbonoJustificationId(null);
+                      setAbonoType(val);
+                    }
+                  }}
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none font-medium text-slate-800"
                 >
-                  <option value="Atestado Médico (Art. 473 CLT)">Atestado Médico (Art. 473 CLT)</option>
-                  <option value="Declaração de Comparecimento Médico">Declaração de Comparecimento Médico / Consulta</option>
-                  <option value="Falta Abonada pela Empresa (Liberalidade)">Falta Abonada pela Empresa (Liberalidade)</option>
-                  <option value="Casamento / Gala (3 dias - Art. 473 CLT)">Casamento / Gala (3 dias consecutivos - Art. 473 II CLT)</option>
-                  <option value="Luto / Nojo (2 dias - Art. 473 CLT)">Falecimento de Cônjuge / Ascendente / Descendente (2 dias - Art. 473 I CLT)</option>
-                  <option value="Doação de Sangue Voluntária (Art. 473 IV)">Doação de Sangue Voluntária (1 dia/ano - Art. 473 IV CLT)</option>
-                  <option value="Convocação Judicial / Júri / Eleitoral">Convocação Judicial / Tribunal do Júri / Eleitoral</option>
-                  <option value="Licença Paternidade (5 dias CLT)">Licença Paternidade (5 dias - CLT / CF Art. 7º)</option>
-                  <option value="Outro Motivo Deferido">Outra Justificativa Deferida pelo DP</option>
+                  {abonoJustifications.length > 0 ? (
+                    abonoJustifications.map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.code ? `[${j.code}] ` : ''}{j.name}{j.company_id ? ' (Empresa)' : ''}
+                      </option>
+                    ))
+                  ) : (
+                    <>
+                      <option value="Atestado Médico (Art. 473 CLT)">Atestado Médico (Art. 473 CLT)</option>
+                      <option value="Declaração de Comparecimento Médico">Declaração de Comparecimento Médico / Consulta</option>
+                      <option value="Falta Abonada pela Empresa (Liberalidade)">Falta Abonada pela Empresa (Liberalidade)</option>
+                      <option value="Outro Motivo Deferido">Outra Justificativa Deferida pelo DP</option>
+                    </>
+                  )}
                 </select>
+                {selectedAbonoSpec?.requires_attachment && (
+                  <p className="text-[11px] text-amber-700 mt-1">
+                    Observação: esta justificativa recomenda anexar/arquivar comprovante ou atestado no dossiê do colaborador.
+                  </p>
+                )}
               </div>
 
               <div>
                 <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-1">
-                  Detalhamento / Justificativa *
+                  Detalhamento / Justificativa {selectedAbonoSpec?.requires_notes === false ? '(Opcional)' : '*'}
                 </label>
                 <textarea
-                  required
+                  required={selectedAbonoSpec?.requires_notes !== false}
                   rows={3}
                   placeholder="Ex: Apresentado atestado médico do Dr. Silva CRM 12345 com afastamento por 1 dia (CID Z00)."
                   value={abonoReason}

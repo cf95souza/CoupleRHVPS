@@ -49,6 +49,7 @@ const ALLOWED_TABLES = new Set([
   'time_punch_adjustments',
   'time_bank_accounts',
   'time_bank_transactions',
+  'time_period_closures',
   'timesheet_closures',
   'timesheet_contests',
   'afd_files',
@@ -163,6 +164,65 @@ function normalizeEmployeeDeductionFields(record: Record<string, any>): void {
  * Normaliza um registro antes de INSERT/UPSERT no PostgreSQL 17,
  * preservando compatibilidade com colunas legadas e garantindo isolamento por tenant.
  */
+function normalizeWorkerFields(record: Record<string, any>) {
+  const workerColMap: Record<string, string> = {
+    zip_code: 'address_zip',
+    street: 'address_street',
+    number: 'address_number',
+    complement: 'address_complement',
+    neighborhood: 'address_district',
+    city: 'address_city',
+    state: 'address_state',
+    account_type: 'bank_account_type',
+    pix_type: 'pix_key_type',
+  };
+  for (const [legacyKey, targetKey] of Object.entries(workerColMap)) {
+    if (record[legacyKey] !== undefined) {
+      if (record[targetKey] === undefined) record[targetKey] = record[legacyKey];
+      delete record[legacyKey];
+    }
+  }
+  if (record.person_id !== undefined) {
+    delete record.person_id;
+  }
+  if (record.agency !== undefined) {
+    record.bank_agency = record.agency_digit
+      ? `${record.agency}-${record.agency_digit}`
+      : record.agency || null;
+    delete record.agency;
+    delete record.agency_digit;
+  }
+  if (record.account_number !== undefined) {
+    record.bank_account = record.account_digit
+      ? `${record.account_number}-${record.account_digit}`
+      : record.account_number || null;
+    delete record.account_number;
+    delete record.account_digit;
+  }
+  // Remove máscara e limita campos varchar para evitar erro 22001 (value too long)
+  if (typeof record.cpf === 'string') {
+    record.cpf = record.cpf.replace(/\D/g, '').slice(0, 11);
+  }
+  if (typeof record.pis === 'string') {
+    const cleaned = record.pis.replace(/\D/g, '').slice(0, 11);
+    record.pis = cleaned || null;
+  }
+  if (typeof record.pis_pasep === 'string') {
+    const cleaned = record.pis_pasep.replace(/\D/g, '').slice(0, 20);
+    record.pis_pasep = cleaned || null;
+  }
+  if (typeof record.address_zip === 'string') {
+    const cleaned = record.address_zip.replace(/\D/g, '').slice(0, 10);
+    record.address_zip = cleaned || null;
+  }
+  for (const stateField of ['address_state', 'rg_state', 'ctps_state'] as const) {
+    if (typeof record[stateField] === 'string') {
+      const cleaned = record[stateField].trim().toUpperCase().slice(0, 2);
+      record[stateField] = cleaned || null;
+    }
+  }
+}
+
 function normalizeWriteRecord(
   resolvedTable: string,
   rawRecord: Record<string, any>,
@@ -231,6 +291,9 @@ function normalizeWriteRecord(
     if (dataToInsert.taken_days !== undefined && dataToInsert.days_taken === undefined) {
       dataToInsert.days_taken = dataToInsert.taken_days;
     }
+    if (dataToInsert.remaining_days !== undefined && dataToInsert.days_remaining === undefined) {
+      dataToInsert.days_remaining = dataToInsert.remaining_days;
+    }
   }
   if (resolvedTable === 'employee_documents') {
     if (dataToInsert.document_type && !dataToInsert.category) {
@@ -243,6 +306,9 @@ function normalizeWriteRecord(
   if (resolvedTable === 'document_templates' && Array.isArray(dataToInsert.variables)) {
     dataToInsert.variables = JSON.stringify(dataToInsert.variables);
   }
+  if (resolvedTable === 'time_period_closures' && dataToInsert.summary && typeof dataToInsert.summary === 'object') {
+    dataToInsert.summary = JSON.stringify(dataToInsert.summary);
+  }
   if (resolvedTable === 'work_shifts') {
     normalizeWorkShiftFields(dataToInsert);
   }
@@ -250,37 +316,7 @@ function normalizeWriteRecord(
     normalizeEmployeeDeductionFields(dataToInsert);
   }
   if (resolvedTable === 'workers') {
-    const workerColMap: Record<string, string> = {
-      zip_code: 'address_zip',
-      street: 'address_street',
-      number: 'address_number',
-      complement: 'address_complement',
-      neighborhood: 'address_district',
-      city: 'address_city',
-      state: 'address_state',
-      account_type: 'bank_account_type',
-      pix_type: 'pix_key_type',
-    };
-    for (const [legacyKey, targetKey] of Object.entries(workerColMap)) {
-      if (dataToInsert[legacyKey] !== undefined) {
-        if (dataToInsert[targetKey] === undefined) dataToInsert[targetKey] = dataToInsert[legacyKey];
-        delete dataToInsert[legacyKey];
-      }
-    }
-    if (dataToInsert.agency !== undefined) {
-      dataToInsert.bank_agency = dataToInsert.agency_digit
-        ? `${dataToInsert.agency}-${dataToInsert.agency_digit}`
-        : dataToInsert.agency || null;
-      delete dataToInsert.agency;
-      delete dataToInsert.agency_digit;
-    }
-    if (dataToInsert.account_number !== undefined) {
-      dataToInsert.bank_account = dataToInsert.account_digit
-        ? `${dataToInsert.account_number}-${dataToInsert.account_digit}`
-        : dataToInsert.account_number || null;
-      delete dataToInsert.account_number;
-      delete dataToInsert.account_digit;
-    }
+    normalizeWorkerFields(dataToInsert);
   }
   if (resolvedTable === 'contract_work_shifts') {
     if (dataToInsert.work_schedule_id !== undefined) {
@@ -357,6 +393,17 @@ function stripNestedRelations(rawSelect: string): string {
 
 export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
   app.addHook('preHandler', authenticate);
+
+  // Bloqueio absoluto de escrita para perfil Portal do Dono (exclusivamente leitura/visualização/download)
+  app.addHook('preHandler', async (request, reply) => {
+    if (request.method !== 'GET' && request.user?.role === 'company_owner') {
+      return reply.status(403).send({
+        success: false,
+        code: 'FORBIDDEN_READ_ONLY_OWNER',
+        error: 'Acesso negado: o Portal do Dono permite apenas leitura, visualização e download.',
+      });
+    }
+  });
 
   // 1. Consulta Tipada a Tabelas do Banco de Dados com RLS Ativo
   app.get('/data/:table', async (request, reply) => {
@@ -514,7 +561,8 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
             'mobile', COALESCE("root".mobile, "root".phone),
             'emergency_contact_name', "root".emergency_contact_name,
             'emergency_contact_phone', "root".emergency_contact_phone,
-            'emergency_contact_relation', "root".emergency_contact_relation
+            'emergency_contact_relation', "root".emergency_contact_relation,
+            'requires_time_punch', COALESCE("root".requires_time_punch, TRUE)
           ) AS people`
         );
       } else {
@@ -529,7 +577,8 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
               'gender', w.gender,
               'email', w.email,
               'phone', w.phone,
-              'mobile', COALESCE(w.mobile, w.phone)
+              'mobile', COALESCE(w.mobile, w.phone),
+              'requires_time_punch', COALESCE(w.requires_time_punch, TRUE)
             )
             FROM public.workers w
             WHERE w.id = COALESCE(
@@ -547,9 +596,10 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
             'id', w.id,
             'full_name', w.full_name,
             'cpf', w.cpf,
+            'requires_time_punch', COALESCE(w.requires_time_punch, TRUE),
             'person_id', w.id,
             'esocial_matricula', (SELECT ct.registration_number FROM public.contracts ct WHERE ct.worker_id = w.id ORDER BY ct.admission_date DESC LIMIT 1),
-            'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf, 'email', w.email, 'phone', w.phone, 'mobile', COALESCE(w.mobile, w.phone))
+            'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf, 'email', w.email, 'phone', w.phone, 'mobile', COALESCE(w.mobile, w.phone), 'requires_time_punch', COALESCE(w.requires_time_punch, TRUE))
           )
           FROM public.workers w
           WHERE w.id = COALESCE(
@@ -627,19 +677,51 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
               'company_id', ct.company_id,
               'status', ct.status,
               'base_salary', ct.base_salary,
+              'admission_date', to_char(ct.admission_date, 'YYYY-MM-DD'),
+              'termination_date', to_char(ct.termination_date, 'YYYY-MM-DD'),
+              'contract_type', COALESCE(
+                (SELECT ctype.name FROM public.contract_types ctype WHERE ctype.id = ct.contract_type_id),
+                ct.regime
+              ),
               'overtime_regime', ct.overtime_regime,
               'registration_number', ct.registration_number,
+              'companies', (SELECT json_build_object(
+                              'id', comp.id,
+                              'corporate_name', comp.corporate_name,
+                              'trade_name', comp.trade_name,
+                              'cnpj', comp.cnpj
+                            )
+                            FROM public.companies comp WHERE comp.id = ct.company_id),
               'positions', (SELECT json_build_object('id', pos.id, 'title', pos.title, 'cbo', pos.cbo)
                             FROM public.positions pos WHERE pos.id = ct.position_id),
               'departments', (SELECT json_build_object('id', dep.id, 'name', dep.name)
                               FROM public.departments dep WHERE dep.id = ct.department_id),
+              'cost_centers', (SELECT json_build_object('id', cc.id, 'name', cc.name, 'code', cc.code)
+                               FROM public.cost_centers cc WHERE cc.id = ct.cost_center_id),
               'workers', (SELECT json_build_object(
                             'id', w.id,
                             'full_name', w.full_name,
                             'cpf', w.cpf,
+                            'requires_time_punch', COALESCE(w.requires_time_punch, TRUE),
+                            'birth_date', to_char(w.birth_date, 'YYYY-MM-DD'),
                             'person_id', w.id,
                             'esocial_matricula', ct.registration_number,
-                            'people', json_build_object('id', w.id, 'full_name', w.full_name, 'cpf', w.cpf)
+                            'pis_pasep', COALESCE(w.pis_pasep, w.pis),
+                            'bank_code', w.bank_code,
+                            'bank_name', w.bank_name,
+                            'agency', NULLIF(SPLIT_PART(COALESCE(w.bank_agency, ''), '-', 1), ''),
+                            'agency_digit', NULLIF(SPLIT_PART(COALESCE(w.bank_agency, ''), '-', 2), ''),
+                            'account_number', NULLIF(SPLIT_PART(COALESCE(w.bank_account, ''), '-', 1), ''),
+                            'account_digit', NULLIF(SPLIT_PART(COALESCE(w.bank_account, ''), '-', 2), ''),
+                            'account_type', COALESCE(w.bank_account_type, 'CORRENTE'),
+                            'pix_key', w.pix_key,
+                            'pix_type', w.pix_key_type,
+                            'people', json_build_object(
+                              'id', w.id,
+                              'full_name', w.full_name,
+                              'cpf', w.cpf,
+                              'birth_date', to_char(w.birth_date, 'YYYY-MM-DD')
+                            )
                           )
                           FROM public.workers w WHERE w.id = ct.worker_id)
             )
@@ -647,6 +729,27 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
             WHERE ct.id = (to_jsonb("root".*) ->> 'contract_id')::uuid) AS employment_contracts`
         );
       }
+    }
+
+    // 4.1 Relação com payslip_items (para payslips)
+    if (lowerSelect.includes('payslip_items') && resolvedTable === 'payslips') {
+      selectColumns.push(
+        `(SELECT COALESCE(json_agg(json_build_object(
+            'id', pi.id,
+            'rubric_id', pi.rubric_id,
+            'reference', pi.reference,
+            'amount', pi.amount,
+            'type', pi.type,
+            'payroll_rubrics', json_build_object(
+              'id', pi.rubric_id,
+              'code', COALESCE(r.code, pi.rubric_code),
+              'name', COALESCE(r.name, pi.rubric_name)
+            )
+          ) ORDER BY COALESCE(r.calculation_order, 999), COALESCE(r.code, pi.rubric_code)), '[]'::json)
+          FROM public.payslip_items pi
+          LEFT JOIN public.rubrics r ON r.id = pi.rubric_id
+          WHERE pi.payslip_id = "root".id) AS payslip_items`
+      );
     }
 
     // 5. Relação com payroll_rubrics / rubrics
@@ -956,7 +1059,7 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       }
 
       if (resolvedTable === 'workers' && colName === 'company_id') {
-        conditions.push(`EXISTS (SELECT 1 FROM public.contracts ct WHERE ct.worker_id = "root".id AND ct.company_id = $${idx})`);
+        conditions.push(`("root"."company_id" = $${idx} OR EXISTS (SELECT 1 FROM public.contracts ct WHERE ct.worker_id = "root".id AND ct.company_id = $${idx}))`);
         values.push(val);
         idx++;
         continue;
@@ -1338,6 +1441,9 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       if (updateData.taken_days !== undefined && updateData.days_taken === undefined) {
         updateData.days_taken = updateData.taken_days;
       }
+      if (updateData.remaining_days !== undefined && updateData.days_remaining === undefined) {
+        updateData.days_remaining = updateData.remaining_days;
+      }
     }
     if (resolvedTable === 'employee_documents') {
       if (updateData.document_type && !updateData.category) {
@@ -1351,6 +1457,9 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     if (resolvedTable === 'document_templates' && Array.isArray(updateData.variables)) {
       updateData.variables = JSON.stringify(updateData.variables);
     }
+    if (resolvedTable === 'time_period_closures' && updateData.summary && typeof updateData.summary === 'object') {
+      updateData.summary = JSON.stringify(updateData.summary);
+    }
     if (resolvedTable === 'work_shifts') {
       normalizeWorkShiftFields(updateData);
     }
@@ -1358,40 +1467,7 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       normalizeEmployeeDeductionFields(updateData);
     }
     if (resolvedTable === 'workers') {
-      const workerColMap: Record<string, string> = {
-        zip_code: 'address_zip',
-        street: 'address_street',
-        number: 'address_number',
-        complement: 'address_complement',
-        neighborhood: 'address_district',
-        city: 'address_city',
-        state: 'address_state',
-        account_type: 'bank_account_type',
-        pix_type: 'pix_key_type',
-      };
-      for (const [legacyKey, targetKey] of Object.entries(workerColMap)) {
-        if (updateData[legacyKey] !== undefined) {
-          if (updateData[targetKey] === undefined) updateData[targetKey] = updateData[legacyKey];
-          delete updateData[legacyKey];
-        }
-      }
-      if (updateData.agency !== undefined) {
-        updateData.bank_agency = updateData.agency_digit
-          ? `${updateData.agency}-${updateData.agency_digit}`
-          : updateData.agency || null;
-        delete updateData.agency;
-        delete updateData.agency_digit;
-      }
-      if (updateData.account_number !== undefined) {
-        updateData.bank_account = updateData.account_digit
-          ? `${updateData.account_number}-${updateData.account_digit}`
-          : updateData.account_number || null;
-        delete updateData.account_number;
-        delete updateData.account_digit;
-      }
-      if (updateData.cpf && typeof updateData.cpf === 'string') {
-        updateData.cpf = updateData.cpf.replace(/\D/g, '').slice(0, 11);
-      }
+      normalizeWorkerFields(updateData);
     }
     let syncContractShiftId: string | null = null;
     if (resolvedTable === 'contracts') {

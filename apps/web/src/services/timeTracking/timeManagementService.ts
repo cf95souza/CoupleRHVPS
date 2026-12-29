@@ -25,6 +25,46 @@ import type {
 } from './timeTrackingModel';
 import type { TimesheetContest } from './timesheetContestService';
 
+export function getCompetenceDateBounds(year: number, month: number): { start: string; end: string } {
+  const mm = String(month).padStart(2, '0');
+  const lastDay = String(new Date(year, month, 0).getDate()).padStart(2, '0');
+  return {
+    start: `${year}-${mm}-01`,
+    end: `${year}-${mm}-${lastDay}`,
+  };
+}
+
+export function isContractEligibleForCompetence(
+  contract: {
+    status?: string | null;
+    admission_date?: string | null;
+    termination_date?: string | null;
+    deleted_at?: string | null;
+  },
+  year?: number,
+  month?: number
+): boolean {
+  if (!contract || contract.deleted_at) return false;
+  const status = String(contract.status || 'ACTIVE').toUpperCase();
+  const termDate = contract.termination_date ? String(contract.termination_date).slice(0, 10) : null;
+  const admDate = contract.admission_date ? String(contract.admission_date).slice(0, 10) : null;
+
+  if (!year || !month) {
+    return status === 'ACTIVE';
+  }
+
+  const { start, end } = getCompetenceDateBounds(year, month);
+  if (admDate && admDate > end) return false;
+
+  if (status === 'TERMINATED' || status === 'INACTIVE') {
+    if (!termDate) return false;
+    return termDate >= start;
+  }
+
+  if (termDate && termDate < start) return false;
+  return true;
+}
+
 export interface TimeEntryAdjustment {
   id?: string;
   tenant_id: string;
@@ -413,7 +453,25 @@ export class TimeManagementService {
     const { data, error } = await query;
     if (error) throw error;
 
-    return (data || []).map((row: any) => ({
+    return (data || [])
+      .filter((row: any) => {
+        const w = row.employment_contracts?.workers;
+        if (w?.requires_time_punch === false || w?.people?.requires_time_punch === false) {
+          return false;
+        }
+        const ct = row.employment_contracts;
+        if (ct) {
+          const status = String(ct.status || 'ACTIVE').toUpperCase();
+          const admDate = ct.admission_date ? String(ct.admission_date).slice(0, 10) : null;
+          const termDate = ct.termination_date ? String(ct.termination_date).slice(0, 10) : null;
+          const rowDate = row.date ? String(row.date).slice(0, 10) : null;
+          if ((status === 'TERMINATED' || status === 'INACTIVE') && !termDate) return false;
+          if (rowDate && termDate && rowDate > termDate) return false;
+          if (rowDate && admDate && rowDate < admDate) return false;
+        }
+        return true;
+      })
+      .map((row: any) => ({
       ...row,
       device_name: row.time_devices?.name ?? 'Dispositivo Padrão'
     }));
@@ -439,9 +497,14 @@ export class TimeManagementService {
         employment_contracts!inner (
           id,
           company_id,
+          status,
+          admission_date,
+          termination_date,
           workers (
+            requires_time_punch,
             people (
-              full_name
+              full_name,
+              requires_time_punch
             )
           ),
           positions (
@@ -471,7 +534,25 @@ export class TimeManagementService {
     const { data, error } = await query;
     if (error) throw error;
 
-    return (data || []).map((row: any) => ({
+    return (data || [])
+      .filter((row: any) => {
+        const w = row.employment_contracts?.workers;
+        if (w?.requires_time_punch === false || w?.people?.requires_time_punch === false) {
+          return false;
+        }
+        const ct = row.employment_contracts;
+        if (ct) {
+          const status = String(ct.status || 'ACTIVE').toUpperCase();
+          const admDate = ct.admission_date ? String(ct.admission_date).slice(0, 10) : null;
+          const termDate = ct.termination_date ? String(ct.termination_date).slice(0, 10) : null;
+          const rowDate = row.date ? String(row.date).slice(0, 10) : null;
+          if ((status === 'TERMINATED' || status === 'INACTIVE') && !termDate) return false;
+          if (rowDate && termDate && rowDate > termDate) return false;
+          if (rowDate && admDate && rowDate < admDate) return false;
+        }
+        return true;
+      })
+      .map((row: any) => ({
       ...row,
       company_id: row.company_id ?? row.employment_contracts?.company_id,
       worker_name: row.employment_contracts?.workers?.people?.full_name ?? 'Colaborador',
@@ -619,7 +700,8 @@ export class TimeManagementService {
    */
   static async fetchWorkersForTimeManagement(
     tenantId: string,
-    companyId?: string
+    companyId?: string,
+    competence?: { year: number; month: number }
   ): Promise<WorkerOption[]> {
     let data: any[] | null = null;
 
@@ -631,15 +713,19 @@ export class TimeManagementService {
           id,
           company_id,
           pis_pasep,
+          requires_time_punch,
           people (
             id,
             full_name,
-            cpf
+            cpf,
+            requires_time_punch
           ),
           employment_contracts (
             id,
             status,
             company_id,
+            admission_date,
+            termination_date,
             overtime_regime,
             positions (
               title
@@ -667,15 +753,19 @@ export class TimeManagementService {
             id,
             company_id,
             pis_pasep,
+            requires_time_punch,
             people (
               id,
               full_name,
-              cpf
+              cpf,
+              requires_time_punch
             ),
             employment_contracts (
               id,
               status,
               company_id,
+              admission_date,
+              termination_date,
               positions (
                 title
               ),
@@ -701,15 +791,19 @@ export class TimeManagementService {
             id,
             company_id,
             pis_pasep,
+            requires_time_punch,
             people (
               id,
               full_name,
-              cpf
+              cpf,
+              requires_time_punch
             ),
             employment_contracts (
               id,
               status,
-              company_id
+              company_id,
+              admission_date,
+              termination_date
             )
           `)
           .eq('tenant_id', tenantId);
@@ -724,9 +818,32 @@ export class TimeManagementService {
 
     const list: WorkerOption[] = [];
     (data || []).forEach((w: any) => {
+      if (w.requires_time_punch === false || w.people?.requires_time_punch === false) {
+        return;
+      }
       const contracts = Array.isArray(w.employment_contracts) ? w.employment_contracts : [];
-      const activeContract = contracts.find((c: any) => c.status === 'ACTIVE') || contracts[0];
-      
+      const companyContracts = companyId
+        ? contracts.filter((c: any) => c.company_id === companyId)
+        : contracts;
+
+      if (contracts.length > 0 && companyId && companyContracts.length === 0) {
+        return;
+      }
+
+      const candidatePool = companyContracts.length > 0 ? companyContracts : contracts;
+      const eligibleContracts = candidatePool.filter((c: any) =>
+        isContractEligibleForCompetence(c, competence?.year, competence?.month)
+      );
+
+      if (candidatePool.length > 0 && eligibleContracts.length === 0) {
+        // Desligado antes da competência consultada (ou sem contrato vigente no período)
+        return;
+      }
+
+      const activeContract =
+        eligibleContracts.find((c: any) => String(c.status || '').toUpperCase() === 'ACTIVE') ||
+        eligibleContracts[0];
+
       const targetCompany = activeContract?.company_id || w.company_id;
       if (companyId && targetCompany && targetCompany !== companyId) {
         return;
@@ -774,6 +891,8 @@ export class TimeManagementService {
         employment_contracts (
           id,
           status,
+          admission_date,
+          termination_date,
           work_schedule_id,
           positions (
             title
@@ -889,15 +1008,29 @@ export class TimeManagementService {
     let totAbsence = 0;
     let totJustified = 0;
 
+    const admBound = contract?.admission_date ? String(contract.admission_date).slice(0, 10) : null;
+    const termBound = contract?.termination_date ? String(contract.termination_date).slice(0, 10) : null;
+
     for (let day = 1; day <= lastDay; day++) {
       const dateObj = new Date(year, month - 1, day);
       const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const isOutsideContract =
+        (admBound && dateStr < admBound) ||
+        (termBound && dateStr > termBound) ||
+        (String(contract?.status || '').toUpperCase() === 'TERMINATED' && !termBound);
       const dayOfWeekIndex = dateObj.getDay();
       const isWeekend = dayOfWeekIndex === 0 || dayOfWeekIndex === 6;
-      const expectedMinutes = isWeekend ? 0 : 480; // 8h em dias úteis
-      const expectedSchedule = isWeekend ? 'Folga / DSR' : '08:00 - 12:00 / 13:00 - 17:00 (8h)';
+      const expectedMinutes = isWeekend || isOutsideContract ? 0 : 480; // 8h em dias úteis
+      const expectedSchedule = isOutsideContract
+        ? 'Fora da vigência contratual'
+        : isWeekend
+        ? 'Folga / DSR'
+        : '08:00 - 12:00 / 13:00 - 17:00 (8h)';
 
       const dayPunches = punchesByDay[dateStr] || [];
+      if (isOutsideContract && dayPunches.length === 0) {
+        continue;
+      }
       const dayAdjustments = adjustmentsByDay[dateStr] || [];
 
       // Ordenar batidas do dia:
@@ -1066,9 +1199,10 @@ export class TimeManagementService {
     time: string; // 'HH:mm'
     entryType: 'IN' | 'OUT' | 'BREAK_START' | 'BREAK_END';
     reason: string;
+    justificationId?: string | null;
     userName?: string;
   }): Promise<void> {
-    const { tenantId, companyId, workerId, contractId, date, time, entryType, reason, userName } = params;
+    const { tenantId, companyId, workerId, contractId, date, time, entryType, reason, justificationId, userName } = params;
 
     const punchIso = `${date}T${time}:00-03:00`;
 
@@ -1095,6 +1229,7 @@ export class TimeManagementService {
         record_type: 3,
         punched_at: punchIso,
         source: 'MANUAL',
+        justification_id: justificationId || null,
         raw_line: `[INCLUSÃO MANUAL PORTARIA 671] Tipo: ${entryType} | Motivo: ${reason} | Operador: ${userName || 'DP'}`,
         receipt_code: `MAN-${Date.now().toString(36).toUpperCase()}`
       })
@@ -1107,10 +1242,13 @@ export class TimeManagementService {
     if (contractId) {
       await supabase.from('time_entry_adjustments').insert({
         tenant_id: tenantId,
+        company_id: companyId || null,
+        worker_id: workerId,
         contract_id: contractId,
         requested_timestamp: punchIso,
         entry_type: entryType,
         adjustment_reason: `[INCLUSÃO MANUAL] ${reason}`,
+        justification_id: justificationId || null,
         status: 'APPROVED',
         requested_by: userName || 'DP',
         approved_by: userName || 'DP',
@@ -1124,23 +1262,28 @@ export class TimeManagementService {
    */
   static async saveDayAbono(params: {
     tenantId: string;
+    companyId?: string;
     contractId: string;
     workerId: string;
     date: string;
     reason: string;
     abonoType: string;
+    justificationId?: string | null;
     userName?: string;
   }): Promise<void> {
-    const { tenantId, contractId, date, reason, abonoType, userName } = params;
+    const { tenantId, companyId, contractId, workerId, date, reason, abonoType, justificationId, userName } = params;
 
     const abonoTimestamp = `${date}T08:00:00Z`;
 
     const { error } = await supabase.from('time_entry_adjustments').insert({
       tenant_id: tenantId,
+      company_id: companyId || null,
+      worker_id: workerId,
       contract_id: contractId,
       requested_timestamp: abonoTimestamp,
       entry_type: 'IN',
       adjustment_reason: `[ABONO: ${abonoType}] ${reason}`,
+      justification_id: justificationId || null,
       status: 'APPROVED',
       requested_by: userName || 'DP',
       approved_by: userName || 'DP',
@@ -1295,8 +1438,8 @@ export class TimeManagementService {
       rubricByCode[r.code] = { id: r.id, code: r.code, name: r.name };
     });
 
-    // 3. Buscar colaboradores para integração
-    const workers = await this.fetchWorkersForTimeManagement(tenantId, companyId);
+    // 3. Buscar colaboradores vigentes na competência para integração
+    const workers = await this.fetchWorkersForTimeManagement(tenantId, companyId, { year, month });
     const targetWorkers = contractIdFilter
       ? workers.filter((w) => w.contract_id === contractIdFilter)
       : workers;
@@ -1610,7 +1753,10 @@ export class TimeManagementService {
       closed_at: new Date().toISOString()
     };
 
-    await supabase.from('time_period_closures').insert(closurePayload);
+    const { error: closureErr } = await supabase
+      .from('time_period_closures')
+      .upsert(closurePayload, { onConflict: 'tenant_id, payroll_period_id, company_id' });
+    if (closureErr) throw closureErr;
 
     return {
       success: true,

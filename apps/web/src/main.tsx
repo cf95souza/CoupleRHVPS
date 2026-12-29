@@ -13,7 +13,10 @@ import { pontoEnterpriseService } from './services/timeTracking/pontoEnterpriseS
 if (typeof window !== 'undefined') {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker
+        .register('/sw.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
     });
   }
   window.addEventListener('online', () => {

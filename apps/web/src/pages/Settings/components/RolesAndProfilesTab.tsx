@@ -323,17 +323,19 @@ export default function RolesAndProfilesTab() {
         return 'bg-teal-100 text-teal-800 border-teal-200';
       case 'auditor':
         return 'bg-indigo-100 text-indigo-800 border-indigo-200';
+      case 'company_owner':
+        return 'bg-amber-100 text-amber-800 border-amber-200';
       default:
         return 'bg-slate-100 text-slate-700 border-slate-200';
     }
   };
 
-  const getScopeBadge = (scopeMode?: string) => {
+  const getScopeBadge = (scopeMode?: string, companyIds?: string[]) => {
     switch (scopeMode) {
       case 'RESTRICTED':
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-            <Filter size={11} /> Restrito
+            <Filter size={11} /> Restrito {companyIds && companyIds.length > 0 ? `(${companyIds.length})` : ''}
           </span>
         );
       case 'OWN_TEAM':
@@ -477,7 +479,7 @@ export default function RolesAndProfilesTab() {
                         </span>
                       </td>
                       <td className="px-4 py-3.5">
-                        {getScopeBadge(u.scope_mode)}
+                        {getScopeBadge(u.scope_mode, u.company_ids)}
                       </td>
                       <td className="px-4 py-3.5">
                         {u.worker_name ? (
@@ -807,6 +809,7 @@ export default function RolesAndProfilesTab() {
         user={editingUser}
         roles={roles}
         workers={workers}
+        companies={companies}
         onSuccess={fetchData}
       />
 

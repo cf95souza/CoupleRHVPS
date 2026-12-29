@@ -15,7 +15,7 @@ import {
   ExternalLink,
   Loader2
 } from 'lucide-react';
-import { supabase } from '../../lib/apiClient';
+import { supabase, apiClient } from '../../lib/apiClient';
 import {
   computeCanonicalHash,
   formatVerificationCode,
@@ -73,29 +73,67 @@ export default function PublicDocumentVerification() {
 
     try {
       const formatted = formatVerificationCode(rawCode);
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawCode);
 
-      // 1. Tentar validação pública segura via RPC (SECURITY DEFINER / anon sem bloqueio de RLS com proteção LGPD)
+      // 1. Endpoint público oficial com mascaramento estrito LGPD (funciona sem login)
       try {
-        const { data: rpcData, error: rpcError } = await supabase.rpc('verify_public_document', {
-          p_code: rawCode
-        });
+        const publicRes = await apiClient.get<{
+          success: boolean;
+          document?: {
+            valid: boolean;
+            document_id: string;
+            verification_code?: string;
+            title: string;
+            category?: string;
+            status: string;
+            created_at?: string;
+            company_name?: string;
+            company_cnpj?: string;
+            signer_name_masked?: string;
+            signer_cpf_masked?: string;
+            signed_at?: string | null;
+            hash_original?: string | null;
+            sha256_hash?: string | null;
+          };
+        }>(`/api/v1/public/verify-document/${encodeURIComponent(rawCode)}`);
 
-        if (!rpcError && rpcData) {
-          setDoc(rpcData as DocumentDetails);
+        if (publicRes?.success && publicRes.document?.valid) {
+          const d = publicRes.document;
+          setDoc({
+            id: d.document_id,
+            title: d.title,
+            doc_type: d.category || 'OTHER',
+            status: d.status,
+            verification_code: d.verification_code || formatted,
+            hash_original: d.hash_original || '',
+            hash_signed: d.sha256_hash || '',
+            signed_at: d.signed_at || '',
+            created_at: d.created_at || new Date().toISOString(),
+            workers: {
+              people: {
+                full_name: d.signer_name_masked || 'Colaborador Homologado',
+                cpf: d.signer_cpf_masked || '***.***.***-**',
+              },
+              companies: {
+                corporate_name: d.company_name || 'Empresa Empregadora',
+                cnpj: d.company_cnpj || '—',
+              },
+            },
+          });
           return;
         }
-      } catch (rpcErr) {
-        console.warn('RPC verify_public_document fallback:', rpcErr);
+      } catch (pubErr) {
+        console.warn('Public verify-document fallback:', pubErr);
       }
 
       // 2. Fallback via consulta direta (para usuários autenticados do tenant)
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawCode);
       let query = supabase
         .from('employee_documents')
         .select(`
           id,
           title,
           document_type,
+          verification_code,
           status,
           created_at,
           deleted_at,
@@ -118,14 +156,7 @@ export default function PublicDocumentVerification() {
       if (isUuid) {
         query = query.eq('id', rawCode);
       } else {
-        const clean = rawCode.replace(/[^0-9a-zA-Z]/g, '');
-        const cleanNoPrefix = clean.toUpperCase().startsWith('CRH') ? clean.substring(3) : clean;
-
-        if (cleanNoPrefix.length >= 8) {
-          query = query.or(`id.ilike.${cleanNoPrefix}%,verification_code.ilike.${rawCode},verification_code.ilike.${formatted}`);
-        } else {
-          query = query.or(`verification_code.ilike.${rawCode},verification_code.ilike.${formatted}`);
-        }
+        query = query.or(`verification_code.ilike.${rawCode},verification_code.ilike.${formatted}`);
       }
 
       const { data, error } = await query.maybeSingle();
@@ -280,8 +311,13 @@ export default function PublicDocumentVerification() {
                         <span className="text-xs font-mono font-bold text-primary-700 bg-primary-50 px-2.5 py-0.5 rounded-lg border border-primary-200">
                           {doc.verification_code}
                         </span>
-                        <span className="text-xs font-bold px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 flex items-center gap-1">
-                          <CheckCircle2 size={12} /> Autêntico e Válido
+                        <span className={`text-xs font-bold px-2.5 py-0.5 rounded-lg flex items-center gap-1 ${
+                          doc.status === 'SIGNED'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {doc.status === 'SIGNED' ? <CheckCircle2 size={12} /> : <Clock size={12} />}
+                          {doc.status === 'SIGNED' ? 'Autêntico e Assinado' : 'Autêntico (Aguardando Assinatura)'}
                         </span>
                       </div>
                       <h2 className="text-xl font-bold text-slate-900 mt-1 font-display">{doc.title}</h2>
@@ -303,7 +339,7 @@ export default function PublicDocumentVerification() {
                   <div>
                     <p className="text-sm font-bold text-slate-900">{doc.workers?.people?.full_name || 'Colaborador'}</p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      CPF Mascarado: <span className="font-mono font-medium text-slate-700">***.***.***-**</span>
+                      CPF Mascarado: <span className="font-mono font-medium text-slate-700">{doc.workers?.people?.cpf || '***.***.***-**'}</span>
                     </p>
                     {doc.signed_at && (
                       <p className="text-xs text-emerald-700 font-semibold mt-2 flex items-center gap-1">

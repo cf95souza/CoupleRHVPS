@@ -19,6 +19,7 @@ interface Company {
   tax_regime: string | null;
   primary_cnae: string | null;
   status: string;
+  allow_portal_time_punch?: boolean;
 }
 
 export default function CompaniesList() {
@@ -43,7 +44,7 @@ export default function CompaniesList() {
     setLoading(true);
     const { data, error } = await supabase
       .from("companies")
-      .select("id, corporate_name, trade_name, cnpj, tax_regime, primary_cnae, status")
+      .select("id, corporate_name, trade_name, cnpj, tax_regime, primary_cnae, status, allow_portal_time_punch")
       .order("corporate_name", { ascending: true });
 
     if (!error && data) {
@@ -180,13 +181,20 @@ export default function CompaniesList() {
                       {company.primary_cnae || <span className="text-xs text-slate-300">—</span>}
                     </td>
                     <td className="table-cell">
-                      <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium border ${
-                        company.status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 
-                        company.status === 'SUSPENDED' ? 'bg-amber-50 text-amber-700 border-amber-200' : 
-                        'bg-slate-50 text-slate-700 border-slate-200'
-                      }`}>
-                        {company.status === 'ACTIVE' ? 'Ativo' : company.status === 'SUSPENDED' ? 'Suspenso' : 'Inativo'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium border ${
+                          company.status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 
+                          company.status === 'SUSPENDED' ? 'bg-amber-50 text-amber-700 border-amber-200' : 
+                          'bg-slate-50 text-slate-700 border-slate-200'
+                        }`}>
+                          {company.status === 'ACTIVE' ? 'Ativo' : company.status === 'SUSPENDED' ? 'Suspenso' : 'Inativo'}
+                        </span>
+                        {company.allow_portal_time_punch === false && (
+                          <span className="inline-flex items-center px-2 py-1 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                            Ponto Portal Desabilitado
+                          </span>
+                        )}
+                      </div>
                     </td>
                       <td className="table-cell text-right">
                         <button className="p-1.5 text-slate-300 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors">

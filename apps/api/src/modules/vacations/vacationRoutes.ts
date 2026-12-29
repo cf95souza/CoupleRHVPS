@@ -2,6 +2,11 @@ import { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { authenticate, requirePermission } from '../auth/authMiddleware.js';
 import { VacationEnterpriseCalculator } from '@couplerh/payroll-core';
+import {
+  cancelVacationSchedule,
+  ensureVacationBalanceDeducted,
+  VacationLifecycleError,
+} from './vacationLifecycleService.js';
 
 const scheduleVacationSchema = z.object({
   contractId: z.string().uuid('ID do contrato inválido.'),
@@ -11,10 +16,16 @@ const scheduleVacationSchema = z.object({
   daysCount: z.number().int().min(5, 'Conforme Art. 134 da CLT, nenhum período fracionado pode ser inferior a 5 dias.').max(30),
   sellDaysCount: z.number().int().min(0).max(10, 'Conforme Art. 143 da CLT, o abono pecuniário é limitado a 1/3 das férias (máximo 10 dias).').default(0),
   wantsThirteenthAdvance: z.boolean().default(false),
+  initialStatus: z.enum(['REQUESTED', 'APPROVED']).optional().default('REQUESTED'),
 });
 
 const updateVacationStatusSchema = z.object({
   status: z.enum(['REQUESTED', 'APPROVED', 'CALCULATED', 'PAID', 'CANCELLED']),
+  reason: z.string().trim().max(500).optional().nullable(),
+});
+
+const cancelVacationSchema = z.object({
+  reason: z.string().trim().max(500).optional().nullable(),
 });
 
 export const vacationRoutes: FastifyPluginAsync = async (app) => {
@@ -35,6 +46,74 @@ export const vacationRoutes: FastifyPluginAsync = async (app) => {
 
     return reply.send({ success: true, data: result });
   });
+
+  // 1.1 Geração em Lote de Períodos Aquisitivos (respeitando has_vacation do Tipo de Contrato)
+  app.post(
+    '/periods/generate',
+    { preHandler: [authenticate, requirePermission('manage_vacations')] },
+    async (request, reply) => {
+      if (!request.withContext) return reply.status(500).send({ success: false, error: 'Contexto não inicializado.' });
+      const body = (request.body || {}) as { companyId?: string };
+      const companyId = body.companyId || null;
+
+      try {
+        const generatedCount = await request.withContext(async (client) => {
+          const { rows } = await client.query(
+            `INSERT INTO public.vacation_periods (
+               tenant_id,
+               contract_id,
+               acquisition_start,
+               acquisition_end,
+               concessive_end,
+               days_accrued,
+               days_taken,
+               days_remaining,
+               absences_count,
+               status
+             )
+             SELECT
+               c.tenant_id,
+               c.id,
+               c.admission_date,
+               (c.admission_date + INTERVAL '1 year' - INTERVAL '1 day')::date,
+               (c.admission_date + INTERVAL '2 years' - INTERVAL '1 day')::date,
+               30,
+               0,
+               30,
+               0,
+               CASE
+                 WHEN (c.admission_date + INTERVAL '1 year' - INTERVAL '1 day')::date <= CURRENT_DATE
+                   THEN 'OPEN'
+                 ELSE 'IN_PROGRESS'
+               END
+             FROM public.contracts c
+             LEFT JOIN public.contract_types ct ON ct.id = c.contract_type_id
+             WHERE c.tenant_id = $1::uuid
+               AND c.deleted_at IS NULL
+               AND c.status IN ('ACTIVE', 'LEAVE', 'VACATION')
+               AND c.admission_date IS NOT NULL
+               AND ($2::uuid IS NULL OR c.company_id = $2::uuid)
+               AND COALESCE(ct.has_vacation, (c.incidences->>'has_vacation')::boolean, true) = true
+               AND NOT EXISTS (
+                 SELECT 1 FROM public.vacation_periods vp
+                 WHERE vp.contract_id = c.id
+               )
+             RETURNING id;`,
+            [request.user!.tenant_id, companyId]
+          );
+          return rows.length;
+        });
+
+        return reply.send({ success: true, generatedCount });
+      } catch (err: any) {
+        request.log.error(err, '[VACATIONS] Falha ao gerar períodos aquisitivos em lote');
+        return reply.status(400).send({
+          success: false,
+          error: err.message || 'Erro ao gerar períodos aquisitivos de férias.',
+        });
+      }
+    }
+  );
 
   // 2. Listagem de Agendamentos de Usufruto de Férias
   app.get('/schedules', { preHandler: [authenticate] }, async (request, reply) => {
@@ -172,11 +251,11 @@ export const vacationRoutes: FastifyPluginAsync = async (app) => {
             `INSERT INTO public.vacation_schedules (
               tenant_id, vacation_period_id, contract_id, start_date, end_date,
               days_count, sell_days_count, wants_thirteenth_advance, status,
-              double_vacation_days, split_months_json, validation_warnings
+              double_vacation_days, split_months_json, validation_warnings, balance_deducted
             ) VALUES (
               $1, $2, $3, $4, $5,
-              $6, $7, $8, 'REQUESTED',
-              $9, $10::jsonb, $11::jsonb
+              $6, $7, $8, $9,
+              $10, $11::jsonb, $12::jsonb, TRUE
             ) RETURNING *;`,
             [
               request.user!.tenant_id,
@@ -187,6 +266,7 @@ export const vacationRoutes: FastifyPluginAsync = async (app) => {
               d.daysCount,
               d.sellDaysCount,
               d.wantsThirteenthAdvance,
+              d.initialStatus,
               doubleRes.doubleDays,
               JSON.stringify(monthSplits),
               JSON.stringify(fracCheck.warnings),
@@ -198,8 +278,11 @@ export const vacationRoutes: FastifyPluginAsync = async (app) => {
           await client.query(
             `UPDATE public.vacation_periods
              SET days_accrued = $1,
+                 earned_days = $1,
                  days_taken = days_taken + $2,
+                 taken_days = COALESCE(taken_days, days_taken) + $2,
                  days_remaining = $3,
+                 remaining_days = $3,
                  status = CASE WHEN $3 = 0 THEN 'CLOSED' ELSE 'IN_PROGRESS' END,
                  updated_at = NOW()
              WHERE id = $4::uuid;`,
@@ -229,7 +312,21 @@ export const vacationRoutes: FastifyPluginAsync = async (app) => {
       if (!request.withContext) return reply.status(500).send({ success: false, error: 'Contexto não inicializado.' });
 
       try {
+        if (parse.data.status === 'CANCELLED') {
+          const cancelled = await request.withContext(async (client) => {
+            return cancelVacationSchedule(client, {
+              tenantId: request.user!.tenant_id!,
+              scheduleId: id,
+              reason: parse.data.reason ?? null,
+            });
+          });
+          return reply.send({ success: true, data: cancelled.schedule, cancellation: cancelled });
+        }
+
         const updated = await request.withContext(async (client) => {
+          if (['APPROVED', 'CALCULATED', 'PAID'].includes(parse.data.status)) {
+            await ensureVacationBalanceDeducted(client, id, request.user!.tenant_id!);
+          }
           const { rows } = await client.query(
             `UPDATE public.vacation_schedules
              SET status = $1, updated_at = NOW()
@@ -242,7 +339,50 @@ export const vacationRoutes: FastifyPluginAsync = async (app) => {
 
         return reply.send({ success: true, data: updated });
       } catch (err: any) {
+        if (err instanceof VacationLifecycleError) {
+          return reply.status(err.statusCode).send({ success: false, code: err.code, error: err.message });
+        }
         return reply.status(400).send({ success: false, error: err.message });
+      }
+    }
+  );
+
+  // 4.1 Cancelamento Explícito e Auditado de Férias (Restaura saldo + limpa folha de férias aberta)
+  app.post(
+    '/schedules/:id/cancel',
+    { preHandler: [authenticate, requirePermission('manage_vacations')] },
+    async (request, reply) => {
+      const { id } = request.params as { id: string };
+      if (!z.string().uuid().safeParse(id).success) {
+        return reply.status(400).send({ success: false, error: 'ID de programação de férias inválido.' });
+      }
+
+      const parse = cancelVacationSchema.safeParse(request.body || {});
+      if (!parse.success) {
+        return reply.status(400).send({ success: false, details: parse.error.format() });
+      }
+
+      if (!request.withContext) return reply.status(500).send({ success: false, error: 'Contexto não inicializado.' });
+
+      try {
+        const result = await request.withContext(async (client) => {
+          return cancelVacationSchedule(client, {
+            tenantId: request.user!.tenant_id!,
+            scheduleId: id,
+            reason: parse.data.reason ?? null,
+          });
+        });
+
+        return reply.send({
+          success: true,
+          message: 'Férias canceladas com sucesso. Saldo restaurado para reprogramação.',
+          data: result,
+        });
+      } catch (err: any) {
+        if (err instanceof VacationLifecycleError) {
+          return reply.status(err.statusCode).send({ success: false, code: err.code, error: err.message });
+        }
+        return reply.status(400).send({ success: false, error: err?.message || 'Erro ao cancelar férias.' });
       }
     }
   );

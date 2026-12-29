@@ -153,3 +153,46 @@ export function calculateVacationDaysInMonth(
     vacationsApplied: eligibleVacations,
   };
 }
+
+export interface ProportionalAdvanceResult {
+  eligible: boolean;
+  workedDays: number;
+  proportionalBaseSalary: number;
+  advanceAmount: number;
+}
+
+/**
+ * Apura o valor proporcional do Adiantamento Salarial (rubrica 250) considerando os
+ * dias efetivamente trabalhados na competência (após descontar admissão, férias que cruzam
+ * o mês e afastamentos). Se o saldo de dias trabalhados for 0, não gera adiantamento.
+ */
+export function calculateProportionalAdvance(params: {
+  baseSalary: number;
+  advancePercentage: number;
+  workedDaysInMonth: number;
+  receivesAdvance?: boolean;
+}): ProportionalAdvanceResult {
+  if (params.receivesAdvance === false) {
+    return { eligible: false, workedDays: 0, proportionalBaseSalary: 0, advanceAmount: 0 };
+  }
+
+  const workedDays = Math.max(0, Math.min(30, Number(params.workedDaysInMonth) || 0));
+  if (workedDays <= 0 || params.baseSalary <= 0 || params.advancePercentage <= 0) {
+    return { eligible: false, workedDays: 0, proportionalBaseSalary: 0, advanceAmount: 0 };
+  }
+
+  const proportionalBaseSalary =
+    workedDays < 30
+      ? Math.round(((params.baseSalary / 30) * workedDays + Number.EPSILON) * 100) / 100
+      : Math.round((params.baseSalary + Number.EPSILON) * 100) / 100;
+
+  const advanceAmount =
+    Math.round((proportionalBaseSalary * (params.advancePercentage / 100) + Number.EPSILON) * 100) / 100;
+
+  return {
+    eligible: advanceAmount > 0,
+    workedDays,
+    proportionalBaseSalary,
+    advanceAmount,
+  };
+}

@@ -10,6 +10,7 @@ const companySchema = z.object({
   primaryCnae: z.string().optional().nullable(),
   taxRegime: z.string().optional().nullable(),
   address: z.string().optional().nullable(),
+  allowPortalTimePunch: z.boolean().optional().default(true),
 });
 
 const establishmentSchema = z.object({
@@ -70,9 +71,19 @@ export const orgRoutes: FastifyPluginAsync = async (app) => {
 
     const created = await request.withContext!(async (client) => {
       const { rows } = await client.query(
-        `INSERT INTO public.companies (tenant_id, corporate_name, trade_name, cnpj, legal_nature, primary_cnae, tax_regime, address)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *;`,
-        [request.user!.tenant_id, d.corporateName, d.tradeName, d.cnpj, d.legalNature, d.primaryCnae, d.taxRegime, d.address]
+        `INSERT INTO public.companies (tenant_id, corporate_name, trade_name, cnpj, legal_nature, primary_cnae, tax_regime, address, allow_portal_time_punch)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *;`,
+        [
+          request.user!.tenant_id,
+          d.corporateName,
+          d.tradeName,
+          d.cnpj,
+          d.legalNature,
+          d.primaryCnae,
+          d.taxRegime,
+          d.address,
+          d.allowPortalTimePunch ?? true,
+        ]
       );
       return rows[0];
     });
@@ -230,6 +241,7 @@ export const orgRoutes: FastifyPluginAsync = async (app) => {
         .default('CLT'),
       has_inss: z.boolean().default(true),
       has_fgts: z.boolean().default(true),
+      has_irrf: z.boolean().default(true),
       has_13th: z.boolean().default(true),
       has_vacation: z.boolean().default(true),
       has_employer_rat: z.boolean().default(true),
@@ -243,10 +255,10 @@ export const orgRoutes: FastifyPluginAsync = async (app) => {
       const { rows } = await client.query(
         `INSERT INTO public.contract_types (
            tenant_id, code, name, is_clt, esocial_category_code, calculation_regime,
-           has_inss, has_fgts, has_13th, has_vacation, has_employer_rat, has_employer_third_parties
+           has_inss, has_fgts, has_irrf, has_13th, has_vacation, has_employer_rat, has_employer_third_parties
          ) VALUES (
            $1::uuid, $2, $3, $4, $5, $6,
-           $7, $8, $9, $10, $11, $12
+           $7, $8, $9, $10, $11, $12, $13
          ) RETURNING *;`,
         [
           request.user!.tenant_id,
@@ -257,6 +269,7 @@ export const orgRoutes: FastifyPluginAsync = async (app) => {
           d.calculation_regime,
           d.has_inss,
           d.has_fgts,
+          d.has_irrf,
           d.has_13th,
           d.has_vacation,
           d.has_employer_rat,

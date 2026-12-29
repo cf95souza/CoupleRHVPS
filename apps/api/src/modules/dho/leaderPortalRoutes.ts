@@ -7,6 +7,7 @@ import {
   formatMinutesToHHMM,
   VacationIntervalItem,
 } from './dhoAnalyticsEngine.js';
+import { ensureVacationBalanceDeducted } from '../vacations/vacationLifecycleService.js';
 
 const vacationDecisionSchema = z.object({
   decision: z.enum(['APPROVED', 'REJECTED']),
@@ -605,6 +606,7 @@ export const leaderPortalRoutes: FastifyPluginAsync = async (app) => {
           }
 
           if (shouldFinalizeApproval) {
+            await ensureVacationBalanceDeducted(client, scheduleId, tenantId);
             const { rows } = await client.query(
               `UPDATE public.vacation_schedules
                SET status = 'APPROVED',

@@ -18103,3 +18103,12 @@ ALTER TABLE public.contracts
 - **Idempotência de NSR**: Criado índice único parcial `uq_time_punch_tenant_device_nsr (tenant_id, device_id, nsr) WHERE device_id IS NOT NULL AND nsr > 0`.
 - **`public.trg_block_time_punch_tampering()`**: Mantém bloqueio estrito da Portaria MTP 671/2021 contra alterações/exclusões de marcações, permitindo exclusivamente a conciliação inicial (`worker_id NULL -> NOT NULL`) mantendo 100% dos campos originais intocados.
 - **`public.import_afd_punch_records(UUID, UUID, UUID, JSONB)`**: Blindagem multi-tenant com `public.current_app_tenant_id()`, aproveitamento de `worker_id`/`contract_id` pré-resolvidos + fallback por `cpf`/`pis`/`pis_pasep` (com normalização de 12 dígitos prefixos `0`/`8`), geração nativa `sha256()` e `GRANT EXECUTE` para `couplerh_app`.
+
+
+---
+
+## Migration `0080_vacation_cancellation_and_sync.sql` (29/12/2026)
+
+- **`public.vacation_schedules`**: Adicionadas colunas `cancelled_at`, `cancelled_by`, `cancellation_reason` e `balance_deducted`.
+- **`public.fn_sync_vacation_periods()`**: Sincronização bidirecional corrigida para operações `UPDATE` (`taken_days ↔ days_taken`, `remaining_days ↔ days_remaining`, `earned_days ↔ days_accrued`).
+- **`public.cancel_vacation_schedule(UUID, TEXT)`**: RPC atômica `SECURITY DEFINER` com `GRANT EXECUTE TO couplerh_app` para cancelamento auditado, restauração de saldo, limpeza de holerites `VACATION` em aberto e invalidação de documentos pendentes.

@@ -31,6 +31,7 @@ export default function ContractTypeForm() {
     has_13th: true,
     has_vacation: true,
     has_inss: true,
+    has_irrf: true,
     status: "ACTIVE"
   });
 
@@ -63,10 +64,11 @@ export default function ContractTypeForm() {
           category: data.category,
           term_type: data.term_type,
           default_days: data.default_days ? String(data.default_days) : "",
-          has_fgts: data.has_fgts,
-          has_13th: data.has_13th,
-          has_vacation: data.has_vacation,
-          has_inss: data.has_inss,
+          has_fgts: data.has_fgts ?? true,
+          has_13th: data.has_13th ?? true,
+          has_vacation: data.has_vacation ?? true,
+          has_inss: data.has_inss ?? true,
+          has_irrf: data.has_irrf ?? true,
           status: data.status
         });
       }
@@ -105,6 +107,7 @@ export default function ContractTypeForm() {
         has_13th: formData.has_13th,
         has_vacation: formData.has_vacation,
         has_inss: formData.has_inss,
+        has_irrf: formData.has_irrf,
         status: formData.status,
       };
 
@@ -298,6 +301,19 @@ export default function ContractTypeForm() {
               <div>
                 <p className="text-sm font-medium text-slate-800">Incidência de INSS</p>
                 <p className="text-xs text-slate-500 mt-0.5">Calcula e desconta contribuição previdenciária.</p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 p-4 rounded-xl border border-slate-200 cursor-pointer hover:bg-slate-50 transition-colors">
+              <input 
+                type="checkbox"
+                className="mt-1 w-4 h-4 rounded border-slate-300 text-primary-600 focus:ring-primary-600"
+                checked={formData.has_irrf}
+                onChange={(e) => setFormData({ ...formData, has_irrf: e.target.checked })}
+              />
+              <div>
+                <p className="text-sm font-medium text-slate-800">Incidência de IRRF</p>
+                <p className="text-xs text-slate-500 mt-0.5">Calcula e retém Imposto de Renda Retido na Fonte quando aplicável.</p>
               </div>
             </label>
 
