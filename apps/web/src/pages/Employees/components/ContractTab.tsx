@@ -22,6 +22,7 @@ export default function ContractTab({ workerId, contracts, onSaved, workerData }
   const [costCenters, setCostCenters] = useState<any[]>([]);
 
   const [formData, setFormData] = useState({
+    registration_number: "",
     workplace_id: "",
     department_id: "",
     position_id: "",
@@ -46,12 +47,14 @@ export default function ContractTab({ workerId, contracts, onSaved, workerData }
 
   useEffect(() => {
     if (contract) {
+      const scaleScheduleId = contract.work_schedule_id || contract.employee_scales?.[0]?.work_schedule_id || "";
       setFormData(prev => ({
         ...prev,
+        registration_number: contract.registration_number || workerData?.esocial_matricula || "",
         workplace_id: contract.workplace_id || contract.establishment_id || "",
         department_id: contract.department_id || "",
         position_id: contract.position_id || "",
-        work_schedule_id: contract.work_schedule_id || "",
+        work_schedule_id: scaleScheduleId,
         contract_type_id: contract.contract_type_id || "",
         cost_center_id: contract.cost_center_id || "",
         admission_date: contract.admission_date || "",
@@ -63,7 +66,7 @@ export default function ContractTab({ workerId, contracts, onSaved, workerData }
         overtime_regime: contract.overtime_regime || "TIME_BANK"
       }));
     }
-  }, [contract]);
+  }, [contract, workerData?.esocial_matricula]);
 
   useEffect(() => {
     if (workerData?.pis_pasep !== undefined) {
@@ -117,18 +120,25 @@ export default function ContractTab({ workerId, contracts, onSaved, workerData }
     setLoading(true);
 
     try {
-      const { data: tenantData } = await supabase
-        .from("tenant_users")
-        .select("tenant_id")
-        .eq("user_id", user.id)
-        .single();
+      let tenantId = (user as any).tenant_id;
+      if (!tenantId) {
+        const { data: tenantData } = await supabase
+          .from("tenant_users")
+          .select("tenant_id")
+          .eq("user_id", user.id)
+          .limit(1)
+          .maybeSingle();
+        tenantId = tenantData?.tenant_id;
+      }
 
-      if (!tenantData) throw new Error("Tenant não encontrado");
+      if (!tenantId) throw new Error("Tenant não encontrado");
 
-      const payload = {
-        tenant_id: tenantData.tenant_id,
+      const trimmedRegistration = formData.registration_number.trim();
+      const payload: Record<string, any> = {
+        tenant_id: tenantId,
         worker_id: workerId,
         company_id: selectedCompanyId,
+        ...(trimmedRegistration ? { registration_number: trimmedRegistration } : {}),
         workplace_id: formData.workplace_id || null,
         department_id: formData.department_id || null,
         position_id: formData.position_id || null,
@@ -239,6 +249,21 @@ export default function ContractTab({ workerId, contracts, onSaved, workerData }
         </div>
         
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="space-y-1.5 md:col-span-2">
+            <label className="text-sm font-medium text-slate-700 flex items-center justify-between">
+              <span>Matrícula / Registro eSocial</span>
+              <span className="text-xs text-slate-400 font-normal">Opcional na criação (gera automático se vazio)</span>
+            </label>
+            <input
+              type="text"
+              className="input max-w-md"
+              placeholder="Ex: MAT-0001 (deixe em branco para gerar automaticamente)"
+              maxLength={40}
+              value={formData.registration_number}
+              onChange={(e) => setFormData({ ...formData, registration_number: e.target.value })}
+            />
+          </div>
+
           <div className="space-y-1.5">
             <label className="text-sm font-medium text-slate-700">Tipo de Contrato (Regra) <span className="text-red-500">*</span></label>
             <select

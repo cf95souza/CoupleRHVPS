@@ -1843,3 +1843,11 @@ A plataforma deve gerenciar vínculos trabalhistas, documentos, jornadas, folha 
   - RPC `SECURITY DEFINER` `public.cancel_vacation_schedule(UUID, TEXT)` com trava de folha fechada (`CLOSED`), devolução de dias ao período aquisitivo, remoção de holerites/IRRF/pensão em folhas `VACATION` abertas para permitir recálculo posterior, detecção de folhas `MONTHLY` calculadas sobrepostas, soft-delete de documentos de férias pendentes e restauração de `contracts.status = 'ACTIVE'`.
 - **Backend & Frontend**:
   - Serviço `vacationLifecycleService.ts`, endpoints `POST /api/v1/vacations/schedules/:id/cancel` e `POST /api/v1/portal/vacations/:id/cancel`, modal `CancelVacationModal.tsx`, ações em `Vacations/List.tsx` e `VacationsTab.tsx`, integração CLT em `Wizard.tsx` e cancelamento de pendências no `EmployeePortal.tsx`.
+
+
+---
+
+### 47.17 Correção de Cadastro de Contratos (`registration_number`, `overtime_regime` e `work_schedule_id` — 30/12/2026)
+
+- **Migration `0081_contracts_overtime_regime_and_defaults.sql`**: Geração automática de `registration_number` único por empresa quando omitido, resolução de `establishment_id` real e expansão de `contracts_overtime_regime_check` (`TIME_BANK`, `OVERTIME_PAYROLL`, `HYBRID`, `STANDARD`, `EXEMPT`).
+- **Backend & Frontend (`dataBridgeRoutes.ts` e `ContractTab.tsx`)**: Campo opcional de Matrícula / Registro eSocial na UI, criação automática de `contract_work_shifts` e `contract_salaries` no `POST /data/contracts` e atualização de `workers.contract_id`.

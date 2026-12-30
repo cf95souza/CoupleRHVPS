@@ -18112,3 +18112,11 @@ ALTER TABLE public.contracts
 - **`public.vacation_schedules`**: Adicionadas colunas `cancelled_at`, `cancelled_by`, `cancellation_reason` e `balance_deducted`.
 - **`public.fn_sync_vacation_periods()`**: Sincronização bidirecional corrigida para operações `UPDATE` (`taken_days ↔ days_taken`, `remaining_days ↔ days_remaining`, `earned_days ↔ days_accrued`).
 - **`public.cancel_vacation_schedule(UUID, TEXT)`**: RPC atômica `SECURITY DEFINER` com `GRANT EXECUTE TO couplerh_app` para cancelamento auditado, restauração de saldo, limpeza de holerites `VACATION` em aberto e invalidação de documentos pendentes.
+
+
+---
+
+## Migration `0081_contracts_overtime_regime_and_defaults.sql` (30/12/2026)
+
+- **`public.contracts` (`contracts_overtime_regime_check`)**: Expandida para `('STANDARD', 'EXEMPT', 'TIME_BANK', 'OVERTIME_PAYROLL', 'HYBRID')`.
+- **`public.fn_contracts_ensure_defaults()`**: Trigger `BEFORE INSERT` gerando `registration_number` único (`MAT-0001`, ...) por empresa quando omitido e resolvendo `establishment_id` real da empresa.

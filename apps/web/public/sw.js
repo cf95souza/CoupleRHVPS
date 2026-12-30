@@ -1,5 +1,5 @@
 /* coupleRH Enterprise Service Worker (PONTO-03 Offline Resiliente + Network-First HTML) */
-const CACHE_NAME = 'couplerh-pwa-1798574453070';
+const CACHE_NAME = 'couplerh-pwa-1798630251886';
 const APP_SHELL = ['/manifest.webmanifest', '/manifest.json', '/pwa-192x192.png', '/pwa-512x512.png'];
 
 self.addEventListener('install', (event) => {

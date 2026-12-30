@@ -339,6 +339,18 @@ function normalizeWriteRecord(
     if (dataToInsert.status === 'INACTIVE') {
       dataToInsert.status = 'TERMINATED';
     }
+    if (dataToInsert.esocial_matricula !== undefined) {
+      if (!dataToInsert.registration_number && String(dataToInsert.esocial_matricula || '').trim() !== '') {
+        dataToInsert.registration_number = String(dataToInsert.esocial_matricula).trim();
+      }
+      delete dataToInsert.esocial_matricula;
+    }
+    if (
+      dataToInsert.registration_number === null ||
+      (typeof dataToInsert.registration_number === 'string' && dataToInsert.registration_number.trim() === '')
+    ) {
+      delete dataToInsert.registration_number;
+    }
     if (dataToInsert.work_schedule_id !== undefined) {
       delete dataToInsert.work_schedule_id;
     }
@@ -1192,6 +1204,10 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
       return reply.status(201).send({ success: true, data: [] });
     }
 
+    const contractInsertWorkScheduleIds = resolvedTable === 'contracts'
+      ? rawItems.map((item) => (item && typeof item === 'object' ? item.work_schedule_id || null : null))
+      : [];
+
     const normalizedItems = rawItems.map((item) =>
       normalizeWriteRecord(resolvedTable, item && typeof item === 'object' ? item : {}, request.user!.tenant_id, true)
     );
@@ -1235,6 +1251,42 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
           const { rows } = await client.query(sql, vals);
           inserted.push(...rows);
         }
+
+        if (resolvedTable === 'contracts') {
+          for (let i = 0; i < inserted.length; i++) {
+            const createdContract = inserted[i];
+            const shiftId = contractInsertWorkScheduleIds[i];
+            if (shiftId && createdContract?.id) {
+              await client.query(
+                `INSERT INTO public.contract_work_shifts (id, tenant_id, contract_id, work_shift_id, valid_from)
+                 VALUES ($1::uuid, $2::uuid, $1::uuid, $3::uuid, COALESCE($4::date, CURRENT_DATE))
+                 ON CONFLICT (id) DO UPDATE SET work_shift_id = EXCLUDED.work_shift_id;`,
+                [createdContract.id, request.user!.tenant_id, shiftId, createdContract.admission_date || null]
+              );
+            }
+            if (createdContract?.worker_id && createdContract?.id) {
+              await client.query(
+                `UPDATE public.workers
+                 SET contract_id = COALESCE(contract_id, $1::uuid),
+                     company_id = COALESCE(company_id, $2::uuid),
+                     updated_at = NOW()
+                 WHERE id = $3::uuid AND tenant_id = $4::uuid;`,
+                [createdContract.id, createdContract.company_id, createdContract.worker_id, request.user!.tenant_id]
+              );
+            }
+            if (Number(createdContract?.base_salary || 0) > 0 && createdContract?.id) {
+              await client.query(
+                `INSERT INTO public.contract_salaries (tenant_id, contract_id, effective_date, amount, reason)
+                 SELECT $1::uuid, $2::uuid, COALESCE($3::date, CURRENT_DATE), $4::numeric, 'Salário Inicial / Admissão'
+                 WHERE NOT EXISTS (
+                   SELECT 1 FROM public.contract_salaries WHERE contract_id = $2::uuid
+                 );`,
+                [request.user!.tenant_id, createdContract.id, createdContract.admission_date || null, createdContract.base_salary]
+              );
+            }
+          }
+        }
+
         return inserted;
       });
 
@@ -1473,6 +1525,18 @@ export const dataBridgeRoutes: FastifyPluginAsync = async (app) => {
     if (resolvedTable === 'contracts') {
       if (updateData.status === 'INACTIVE') {
         updateData.status = 'TERMINATED';
+      }
+      if (updateData.esocial_matricula !== undefined) {
+        if (!updateData.registration_number && String(updateData.esocial_matricula || '').trim() !== '') {
+          updateData.registration_number = String(updateData.esocial_matricula).trim();
+        }
+        delete updateData.esocial_matricula;
+      }
+      if (
+        updateData.registration_number === null ||
+        (typeof updateData.registration_number === 'string' && updateData.registration_number.trim() === '')
+      ) {
+        delete updateData.registration_number;
       }
       if (updateData.work_schedule_id !== undefined) {
         syncContractShiftId = updateData.work_schedule_id || null;
